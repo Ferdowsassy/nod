@@ -15,6 +15,8 @@ import {
 } from '../../../components/icons';
 import type { ModelConnection, ModelProvider, ModelsResponse } from '../../../../shared/models';
 import { describeModelFailure } from '../../../../shared/model-quota';
+import type { Connection } from '../../../../shared/contracts';
+import { usePageData } from '../../../hooks/use-page-data';
 import { modelKeyError } from '../../../../shared/model-keys';
 import {
   modelProviderInfo,
@@ -28,6 +30,7 @@ import {
   ModelKeyHelp,
   ModelPicker,
   ModelProviderLogo,
+  gatewayPricingUrl,
 } from '../../../components/models';
 import {
   keyConnection,
@@ -72,6 +75,10 @@ const placeholders: Partial<Record<ModelProvider, string>> = {
 const depth = { list: 0, setup: 1, done: 2 } as const;
 
 type View = keyof typeof depth;
+
+function n8nAccount(app: Connection): app is Connection & { connectionId: string } {
+  return app.slug === 'n8n' && app.status === 'connected' && Boolean(app.connectionId);
+}
 
 function signsIn(provider: ModelProvider): provider is SignInProvider {
   return provider === 'openai' || provider === 'openrouter';
@@ -166,6 +173,67 @@ function useConnect() {
     }
   }
 
+  async function connectGateway(input: {
+    connectionId?: string;
+    address?: string;
+    token?: string;
+  }) {
+    if (submitting.current) return false;
+    const address = input.address?.trim() ?? '';
+    const token = input.token?.trim() ?? '';
+    if (!input.connectionId && !address)
+      return (setKeyError('Enter your n8n address first.'), false);
+    if (!input.connectionId && !token)
+      return (setKeyError('Paste your n8n MCP access token first.'), false);
+    clearError();
+    submitting.current = true;
+    setChecking(true);
+    try {
+      let connectionId = input.connectionId;
+      if (!connectionId) {
+        const before = new Set(
+          (await api<Connection[]>('/api/apps')).filter(n8nAccount).map((app) => app.connectionId),
+        );
+        const started = await api<{ url: string }>('/api/apps/n8n/connect', {
+          method: 'POST',
+          body: JSON.stringify({ returnTo: 'onboarding' }),
+        });
+        const proposal = new URL(started.url, window.location.origin).searchParams.get('connect');
+        if (!proposal) throw new Error('Nod couldn’t start the n8n connection. Try again.');
+        await api(`/api/apps/discovery/${proposal}/instance`, {
+          method: 'POST',
+          body: JSON.stringify({ instanceUrl: address, token, returnTo: 'onboarding' }),
+        });
+        const apps = await api<Connection[]>('/api/apps');
+        const after = apps.filter(n8nAccount);
+        connectionId = (after.find((app) => !before.has(app.connectionId)) ?? after.at(-1))
+          ?.connectionId;
+        if (!connectionId) throw new Error('n8n didn’t finish connecting. Try again.');
+        pageDataCache.update<Connection[]>('/api/apps', () => apps);
+      }
+      const result = await api<ModelsResponse>('/api/models/gateway', {
+        method: 'POST',
+        body: JSON.stringify({ connectionId }),
+      });
+      models.update(() => result);
+      setAnother(false);
+      setFresh(result.connections.filter((item) => item.provider === 'n8n-gateway').at(-1)?.id);
+      return true;
+    } catch (cause) {
+      setKeyError(
+        cause instanceof ApiError
+          ? errorMessage(cause)
+          : cause instanceof Error
+            ? cause.message
+            : 'The n8n Gateway couldn’t be connected. Try again.',
+      );
+      return false;
+    } finally {
+      submitting.current = false;
+      setChecking(false);
+    }
+  }
+
   function signIn(provider: SignInProvider) {
     setKeyError('');
     void flow.connect(provider);
@@ -185,6 +253,7 @@ function useConnect() {
     expired: connections.find((item) => item.status === 'reconnect'),
     clearError,
     save,
+    connectGateway,
     signIn,
     addAnother: () => {
       models.setError('');
@@ -448,6 +517,119 @@ function ServerForm({ c }: { c: Connect }) {
   );
 }
 
+function GatewayForm({ c }: { c: Connect }) {
+  const apps = usePageData<Connection[]>('/api/apps');
+  const accounts = (apps.data ?? []).filter(n8nAccount);
+  const [address, setAddress] = useState('');
+  const [token, setToken] = useState('');
+  const [chosen, setChosen] = useState('');
+  const [other, setOther] = useState(false);
+  const existing = accounts.length > 0 && !other;
+  const connectionId = chosen || accounts[0]?.connectionId;
+  if (!apps.data && apps.loading)
+    return <p className="ob-brain-note">Checking your n8n accounts…</p>;
+  return (
+    <form
+      className="ob-brain-form"
+      noValidate
+      onSubmit={(event) => {
+        event.preventDefault();
+        void c
+          .connectGateway(existing ? { connectionId } : { address, token })
+          .then((saved) => saved && setToken(''));
+      }}
+    >
+      {existing ? (
+        <>
+          <label className="ob-brain-label" htmlFor="ob-brain-n8n-account">
+            n8n account
+          </label>
+          <div className="ob-brain-row">
+            <select
+              id="ob-brain-n8n-account"
+              className="input ob-brain-select"
+              value={connectionId}
+              disabled={c.checking}
+              onChange={(event) => setChosen(event.target.value)}
+            >
+              {accounts.map((account) => (
+                <option key={account.connectionId} value={account.connectionId}>
+                  {account.accountName ?? account.name}
+                </option>
+              ))}
+            </select>
+            <ConnectButton checking={c.checking} />
+          </div>
+          <button
+            type="button"
+            className="ob-link ob-brain-quiet"
+            onClick={() => {
+              c.clearError();
+              setOther(true);
+            }}
+          >
+            Use another n8n instance
+          </button>
+        </>
+      ) : (
+        <>
+          <label className="ob-brain-label" htmlFor="ob-brain-n8n-url">
+            Your n8n address
+          </label>
+          <Input
+            id="ob-brain-n8n-url"
+            type="url"
+            autoComplete="off"
+            spellCheck={false}
+            maxLength={2048}
+            placeholder="https://you.app.n8n.cloud"
+            autoFocus
+            value={address}
+            disabled={c.checking}
+            aria-invalid={!!c.keyError}
+            data-analytics-private
+            onChange={(event) => {
+              setAddress(event.target.value);
+              c.clearError();
+            }}
+          />
+          <label className="ob-brain-label" htmlFor="ob-brain-n8n-token">
+            MCP access token
+          </label>
+          <div className="ob-brain-row">
+            <Input
+              id="ob-brain-n8n-token"
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              maxLength={8192}
+              value={token}
+              disabled={c.checking}
+              data-analytics-private
+              onChange={(event) => {
+                setToken(event.target.value);
+                c.clearError();
+              }}
+            />
+            <ConnectButton checking={c.checking} />
+          </div>
+          <p className="ob-brain-note">
+            In n8n, open Settings, then Instance-level MCP, and copy the access token.
+          </p>
+        </>
+      )}
+      <Problem>{c.keyError}</Problem>
+      <p className="ob-brain-note">
+        I’ll use your instance’s Gateway credits for models, plus image, video, web and PDF tools.
+        No API keys.{' '}
+        <a href={gatewayPricingUrl} target="_blank" rel="noreferrer">
+          See pricing
+        </a>
+      </p>
+    </form>
+  );
+}
+
 function SignInFirst({ c, provider }: { c: Connect; provider: SignInProvider }) {
   const [key, setKey] = useState(false);
   return (
@@ -487,6 +669,7 @@ function SignInFirst({ c, provider }: { c: Connect; provider: SignInProvider }) 
 function Setup({ c, provider }: { c: Connect; provider: ModelProvider }) {
   if (c.signingIn) return <Waiting c={c} />;
   if (provider === 'compatible') return <ServerForm c={c} />;
+  if (provider === 'n8n-gateway') return <GatewayForm c={c} />;
   if (signsIn(provider)) return <SignInFirst c={c} provider={provider} />;
   return <KeyForm c={c} provider={provider} autoFocus />;
 }

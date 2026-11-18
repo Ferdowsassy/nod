@@ -3,6 +3,7 @@ import type { ModelChoice, ModelEffort, ModelMethod, ModelProvider } from './mod
 export const agentModels: Partial<Record<ModelProvider, string>> = {
   'ant-ling': 'Ling-3.1-flash',
   anthropic: 'claude-opus-5-5',
+  'n8n-gateway': 'claude-sonnet-5-5',
   azure: 'gpt-6.1-sol',
   baseten: 'moonshotai/Kimi-K3',
   cerebras: 'qwen-3.8-27b',
@@ -45,6 +46,7 @@ export const agentModels: Partial<Record<ModelProvider, string>> = {
 export const memoryModels: Partial<Record<ModelProvider, string>> = {
   openai: 'gpt-6-luna',
   anthropic: 'claude-haiku-5-5',
+  'n8n-gateway': 'claude-haiku-5-5',
   openrouter: 'openai/gpt-6-luna',
   hostinger: 'gpt-6-luna',
   google: 'gemini-3.8-flash',
