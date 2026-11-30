@@ -4120,7 +4120,7 @@ describe('model connections', { skip: !process.env.TEST_DATABASE_URL }, () => {
     },
   );
 
-  test('a model with zero quota or no credit offers a model on the same key that answered its check', async (t) => {
+  test('a model with zero quota or no credit offers a model on the same key that answered its check, and onboarding adds one same-key backup', async (t) => {
     const f = await fixture(t);
     const owner = await f.create('fixture-zero-quota-owner');
     const failing = new Set<string>();
@@ -4152,11 +4152,19 @@ describe('model connections', { skip: !process.env.TEST_DATABASE_URL }, () => {
     await settled();
     assert.deepEqual(checked, ['gpt-6.1-sol', 'gpt-6-luna']);
     assert.equal(owner.view().selectionIssue!.quota, 'zero_quota');
-    assert.deepEqual(owner.view().selectionIssue!.alternative, {
-      connectionId,
-      modelId: 'gpt-6-luna',
-      effort: 'medium',
-    });
+    const answered = { connectionId, modelId: 'gpt-6-luna', effort: 'medium' };
+    assert.deepEqual(owner.view().selectionIssue!.alternative, answered);
+    await owner.addStarterBackup();
+    assert.deepEqual(owner.view().backups, [answered]);
+    await owner.setBackups([{ ...answered, effort: 'low' }]);
+    await owner.addStarterBackup();
+    assert.deepEqual(owner.view().backups, [{ ...answered, effort: 'low' }]);
+
+    const healthy = await f.create('fixture-starter-backup-owner');
+    await healthy.setSelectionCheck(async () => {});
+    const healthyId = await healthy.addKey('openai', 'fixture-starter-backup-key');
+    await healthy.addStarterBackup();
+    assert.deepEqual(healthy.view().backups, [{ ...answered, connectionId: healthyId }]);
 
     failure = 'The provider said: HTTP 402; This request requires more credits.';
     failing.add('gpt-6-luna');

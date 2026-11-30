@@ -51,7 +51,10 @@ function cleanFailureDetails(text: string) {
     .replace(/\n*\[Change the model or check its connection in [^\]]+\]\([^)]+\)\.?$/i, '')
     .trim();
   details = details
-    .replace(/\s*Your [^.\n]+ connection is also set up: you can switch to it in [^.\n]+\.$/, '')
+    .replace(
+      /\s*(?:Your .+? connection is also set up: you can switch to it|You can also switch to .+? on this connection) in [^.\n]+\.$/,
+      '',
+    )
     .trim();
   details = details.replace(/^I couldn['’]t finish (?:this|“[^”]+”|"[^"]+")\.\s*/i, '').trim();
   const advice = modelFailureAdvice(details);

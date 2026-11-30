@@ -718,22 +718,42 @@ const devTools = developmentMode && !desktopMode;
 
 function alternativeModel(models: ApplicationAdapters['models']) {
   const view = models?.view();
+  const current = view?.connections.find(
+    (item) => item.id === view.selection?.connectionId && item.status === 'connected',
+  );
   const other = view?.connections.find(
     (item) =>
       item.id !== view.selection?.connectionId &&
       item.status === 'connected' &&
       item.models.length > 0,
   );
-  const choice =
-    other && (defaultModel(other.provider, other.models, other.method) ?? other.models[0]);
-  return other && choice && !models?.issue({ connectionId: other.id, modelId: choice.id })
-    ? {
-        connectionId: other.id,
-        modelId: choice.id,
-        effort: defaultEffort(choice),
-        label: `${modelProviderNames[other.provider]} · ${choice.name}`,
-      }
-    : undefined;
+  const options = [
+    [current, view?.selectionIssue?.alternative?.modelId],
+    [
+      other,
+      other && (defaultModel(other.provider, other.models, other.method) ?? other.models[0])?.id,
+    ],
+    [current, view?.light?.modelId],
+  ] as const;
+  for (const [connection, modelId] of options) {
+    const choice = connection?.models.find((model) => model.id === modelId);
+    if (
+      !connection ||
+      !choice ||
+      choice.id === view?.selection?.modelId ||
+      models?.issue({ connectionId: connection.id, modelId: choice.id })
+    )
+      continue;
+    return {
+      connectionId: connection.id,
+      modelId: choice.id,
+      effort: defaultEffort(choice),
+      label:
+        connection === current
+          ? choice.name
+          : `${modelProviderNames[connection.provider]} · ${choice.name}`,
+    };
+  }
 }
 
 export async function createApplication(
@@ -2502,9 +2522,10 @@ async function initializeApplication(
         : {}),
       modelAlternative: () => {
         const other = alternativeModel(adapters.models);
-        return other
-          ? `Your ${other.label} connection is also set up: you can switch to it in ${appPages['/settings/models']}.`
-          : undefined;
+        if (!other) return undefined;
+        return other.connectionId === adapters.models?.view().selection?.connectionId
+          ? `You can also switch to ${other.label} on this connection in ${appPages['/settings/models']}.`
+          : `Your ${other.label} connection is also set up: you can switch to it in ${appPages['/settings/models']}.`;
       },
       desktopRuntime: desktopMode,
       taskClassification: true,
@@ -3479,6 +3500,7 @@ async function initializeApplication(
     turnTraceIds,
     start: welcome,
     onboardingMissing: async () => (adapters.model.configured ? null : 'brain'),
+    onboarded: async () => adapters.models?.addStarterBackup(),
     traces: adapters.traces?.available ?? false,
     onTraces: (enabled) => adapters.traces?.configure({ enabled }),
     updatesEmail: onboardingProfile.available,

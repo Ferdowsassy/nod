@@ -27,6 +27,7 @@ export function createAccountSession(options: {
   model?(): { provider: string; name: string; configured: boolean };
   start?(): Promise<void>;
   onboardingMissing?(): Promise<'brain' | 'email' | null>;
+  onboarded?(): Promise<void>;
   traces?: boolean;
   onTraces?(enabled: boolean): void;
   updatesEmail?: boolean;
@@ -224,6 +225,9 @@ export function createAccountSession(options: {
           return;
       } else await updateAccount(input);
       if (onboardingCompletedNow) {
+        await options
+          .onboarded?.()
+          .catch((error: unknown) => logFailure('onboarded_failed', error));
         const model = options.model?.();
         const selected = model?.configured ? analyticsModel(model.provider, model.name) : undefined;
         const completed = snapshotAnalytics(options.analytics?.forOwner(owner));

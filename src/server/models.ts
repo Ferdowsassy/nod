@@ -1414,6 +1414,27 @@ export function createModelService(options: {
         ),
       ];
     },
+    async addStarterBackup() {
+      const current = selection;
+      if (backups.length || !current) return;
+      const choice = service.current.issue?.alternative ?? lightModel();
+      const definition = rows
+        .find((row) => row.id === current.connectionId && row.status === 'connected')
+        ?.models.find((model) => model.choice.id === choice?.modelId);
+      if (
+        !choice ||
+        !definition ||
+        choice.connectionId !== current.connectionId ||
+        choice.modelId === current.modelId ||
+        service.issue(choice)
+      )
+        return;
+      await store.change((state) => {
+        if (state.backups.length) return;
+        state.backups = [{ ...choice, effort: defaultEffort(definition.choice) }];
+      });
+      await reload();
+    },
     async setBackups(value: ModelSelection[]) {
       const list = modelBackupsInput.parse(value);
       await store.change((state) => {
