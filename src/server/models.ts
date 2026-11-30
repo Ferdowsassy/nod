@@ -57,7 +57,7 @@ import { createDatabaseModelStore, type ModelRecord, type ModelState } from './m
 import { analyticsModel, snapshotAnalytics, type CaptureAnalytics } from './analytics.ts';
 import type { SettingActor } from './analytics-settings.ts';
 import { logFailure } from './failure-log.ts';
-import { modelFailureReason } from '../shared/model-quota.ts';
+import { modelFailureReason, modelQuotaFailure } from '../shared/model-quota.ts';
 import { createTextRedactor, redactSecretText } from './redaction.ts';
 import { afterCommit } from './transaction.ts';
 
@@ -373,7 +373,7 @@ export function createModelService(options: {
     issues?: Record<string, ModelIssue>;
     retry?: Record<string, number>;
   })[] = [];
-  let selectionCheck: (() => Promise<unknown>) | undefined;
+  let selectionCheck: ((choice: ModelSelection) => Promise<unknown>) | undefined;
   let checked: string | undefined;
   let pendingCheck: Promise<unknown> | undefined;
   let checkIssue: ModelIssue | undefined;
@@ -485,20 +485,29 @@ export function createModelService(options: {
     checkIssue = undefined;
     const saved = credential(row);
     const port = saved?.type === 'endpoint' ? new URL(saved.url).port : undefined;
-    const check = selectionCheck()
-      .catch((error: unknown) => {
+    const check = selectionCheck(state.selection!)
+      .catch(async (error: unknown) => {
         if (
           pendingCheck === check &&
           !(Object(error).providerStatus === 429 && Object(error).providerRetryable)
-        )
-          checkIssue = {
-            reason: createTextRedactor([...secrets])(
-              modelFailureReason(error instanceof Error ? error.message : String(error)),
-            )
-              .replace(/\s+/g, ' ')
-              .trim()
-              .slice(0, 300),
-          };
+        ) {
+          const full = createTextRedactor([...secrets])(
+            modelFailureReason(error instanceof Error ? error.message : String(error)),
+          )
+            .replace(/\s+/g, ' ')
+            .trim();
+          const quota = modelQuotaFailure(full)?.kind;
+          const alternative =
+            quota === 'zero_quota' || quota === 'credits_depleted'
+              ? await workingModel(row, state.selection!).catch(() => undefined)
+              : undefined;
+          if (pendingCheck === check)
+            checkIssue = {
+              reason: full.slice(0, 300),
+              ...(quota ? { quota } : {}),
+              ...(alternative ? { alternative } : {}),
+            };
+        }
         logFailure('model_check_failed', error, {
           provider: row.provider,
           ...(port === undefined
@@ -513,6 +522,36 @@ export function createModelService(options: {
         options.changed?.();
       });
     pendingCheck = check;
+  }
+  async function workingModel(row: ModelRecord, current: ModelSelection) {
+    const cost = (model: ModelDefinition) => {
+      const price = modelPricing(model);
+      return price && price !== 'variable' ? price.input + price.output : Number.MAX_VALUE;
+    };
+    const candidates = row.models
+      .filter(
+        (model) =>
+          model.choice.id !== current.modelId &&
+          !model.choice.audio &&
+          model.choice.efforts.length > 0 &&
+          !service.issue({ connectionId: row.id, modelId: model.choice.id }),
+      )
+      .toSorted((a, b) => cost(a) - cost(b))
+      .slice(0, 3)
+      .map((model) => ({
+        connectionId: row.id,
+        modelId: model.choice.id,
+        effort: defaultEffort(model.choice),
+      }));
+    const answered = await Promise.all(
+      candidates.map((choice) =>
+        selectionCheck!(choice).then(
+          () => choice,
+          () => undefined,
+        ),
+      ),
+    );
+    return answered.findLast(Boolean);
   }
   function requested(row: ModelRecord | undefined, modelId: string | undefined) {
     const chosen = row?.models.find((model) => model.choice.id === modelId);
@@ -1694,7 +1733,7 @@ export function createModelService(options: {
     setRequestBudget(reserve: NonNullable<ModelAccess['reserve']>) {
       requestBudget = reserve;
     },
-    async setSelectionCheck(check: () => Promise<unknown>) {
+    async setSelectionCheck(check: (choice: ModelSelection) => Promise<unknown>) {
       selectionCheck = check;
       if (initialized)
         await store

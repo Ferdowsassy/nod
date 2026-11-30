@@ -112,6 +112,14 @@ function useConnect() {
   const ready = modelReady(data) && selected?.id === shown?.id;
   const recommendation = shown?.status === 'connected' ? recommended(shown) : undefined;
   const signingIn = !!flow.signIn || flow.pending;
+  const issue =
+    shown && data?.selection?.connectionId === shown.id ? data.selectionIssue : undefined;
+  const failure = issue ? describeModelFailure(issue.reason) : undefined;
+  const quota = issue?.quota ?? failure?.kind;
+  const cannotAnswer = quota === 'zero_quota' || quota === 'credits_depleted';
+  const alternative = cannotAnswer
+    ? shown?.models.find((model) => model.id === issue?.alternative?.modelId)
+    : undefined;
 
   useEffect(() => {
     if (!shown || !recommendation || ready || models.busy || models.error || signingIn || checking)
@@ -182,6 +190,13 @@ function useConnect() {
     locked: models.busy || checking || flow.pending,
     checking,
     keyError,
+    issue,
+    failure,
+    cannotAnswer,
+    alternative,
+    useAlternative: () => {
+      if (issue?.alternative) void models.change('/api/models/selection', 'PUT', issue.alternative);
+    },
     expired: connections.find((item) => item.status === 'reconnect'),
     clearError,
     save,
@@ -493,7 +508,7 @@ function Setup({ c, provider }: { c: Connect; provider: ModelProvider }) {
 
 function Connected({ c, onReconnect }: { c: Connect; onReconnect: () => void }) {
   const source = c.shown!;
-  const issue = c.data?.selection?.connectionId === source.id ? c.data.selectionIssue : undefined;
+  const { issue, failure, alternative } = c;
   const saved = modelProviderInfo[source.provider]?.catalog === 'bundled';
   const choosing =
     source.status === 'connected' &&
@@ -520,11 +535,15 @@ function Connected({ c, onReconnect }: { c: Connect; onReconnect: () => void }) 
                 ? 'Choose the model I should use.'
                 : missing
                   ? 'No supported models are available for this account.'
-                  : issue
-                    ? 'Choose another model or continue with this one.'
-                    : saved
-                      ? 'I’ll check the connection in the background. You can continue.'
-                      : 'I’ll use this model for every reply. You can change it any time.'}
+                  : c.cannotAnswer
+                    ? alternative
+                      ? `${alternative.name} answered with this ${source.method === 'api_key' ? 'key' : 'account'}. Use it, or choose another model.`
+                      : 'This model can’t answer yet. Choose another model or use a different provider.'
+                    : issue
+                      ? 'Choose another model or continue with this one.'
+                      : saved
+                        ? 'I’ll check the connection in the background. You can continue.'
+                        : 'I’ll use this model for every reply. You can change it any time.'}
           </p>
         </div>
       </div>
@@ -559,25 +578,23 @@ function Connected({ c, onReconnect }: { c: Connect; onReconnect: () => void }) 
               : 'Use another account'}
         </Button>
       )}
-      {(() => {
-        const failure = issue ? describeModelFailure(issue.reason) : undefined;
-        return (
-          <>
-            <Problem>
-              {c.models.error ||
-                (failure
-                  ? `${failure.title}. ${failure.guidance}`
-                  : issue && 'This model could not complete its last request.')}
-            </Problem>
-            {issue && !c.models.error && (
-              <details className="setup-progress-details" data-analytics-private>
-                <summary>Provider details</summary>
-                <pre>{failure ? failure.details : issue.reason}</pre>
-              </details>
-            )}
-          </>
-        );
-      })()}
+      {alternative && (
+        <Button disabled={c.locked} onClick={c.useAlternative}>
+          Use <span data-analytics-private>{alternative.name}</span>
+        </Button>
+      )}
+      <Problem>
+        {c.models.error ||
+          (failure
+            ? `${failure.title}. ${failure.guidance}`
+            : issue && 'This model could not complete its last request.')}
+      </Problem>
+      {issue && !c.models.error && (
+        <details className="setup-progress-details" data-analytics-private>
+          <summary>Provider details</summary>
+          <pre>{failure ? failure.details : issue.reason}</pre>
+        </details>
+      )}
       <button type="button" className="ob-link ob-brain-another" onClick={c.addAnother}>
         Use a different provider
       </button>
@@ -837,7 +854,7 @@ export function Brain({ arrived, onNext, onBack }: StepProps) {
         backLabel={keepCurrent ? 'Keep current' : 'Back'}
         busy={c.locked}
         onNext={onNext}
-        nextDisabled={!c.ready || c.models.busy || c.checking || c.signingIn}
+        nextDisabled={!c.ready || c.cannotAnswer || c.models.busy || c.checking || c.signingIn}
       />
     </section>
   );

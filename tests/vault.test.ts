@@ -2192,6 +2192,7 @@ let completions=0;
 let statusListener;
 let modelConnected=true;
 let modelFailure;
+let chosenModel={connectionId:'synthetic',modelId:'synthetic-model',effort:'medium'};
 let modelReads=0;
 window.nodDesktop={
   ready:async()=>{rendererReady++},
@@ -2204,7 +2205,8 @@ window.nodDesktop={
 const calls=[];
 window.fetch=globalThis.fetch=async(url,options={})=>{
  const path=new URL(url,window.location.href).pathname;calls.push(path);
- if(path==='/api/models'){modelReads++;return Response.json({connections:modelConnected?[{id:'synthetic',provider:'anthropic',method:'api_key',label:'Synthetic model',managed:false,status:'connected',models:[{id:'synthetic-model',name:'Synthetic model',efforts:['medium'],images:false,contextWindow:1000}]}]:[],selection:modelConnected?{connectionId:'synthetic',modelId:'synthetic-model',effort:'medium'}:null,...(modelFailure?{selectionIssue:{reason:modelFailure}}:{})})}
+ if(path==='/api/models/selection'&&options.method==='PUT'){chosenModel=JSON.parse(options.body);modelFailure=undefined}
+ if(path==='/api/models'||path==='/api/models/selection'){modelReads++;return Response.json({connections:modelConnected?[{id:'synthetic',provider:'anthropic',method:'api_key',label:'Synthetic model',managed:false,status:'connected',models:[{id:'synthetic-model',name:'Synthetic model',efforts:['medium'],images:false,contextWindow:1000},{id:'synthetic-free',name:'Synthetic free model',efforts:['medium'],images:false,contextWindow:1000}]}]:[],selection:modelConnected?chosenModel:null,...(modelFailure?{selectionIssue:typeof modelFailure==='string'?{reason:modelFailure}:modelFailure}:{})})}
  if(path==='/api/preferences')return Response.json({timeZone:'Europe/Lisbon',locale:'en-GB',hourCycle:'h23',quietHoursEnabled:false,quietStart:'22:00',quietEnd:'08:00',speechReply:'auto',speechVoice:null});
  if(path==='/api/speech')return Response.json({transcription:false,synthesis:false,voices:[],speechVoice:null,speechReply:'auto'});
  if(path==='/api/memory')return Response.json({saving:true,sensitive:false,notes:[],skills:[],archive:[]});
@@ -2384,6 +2386,13 @@ await changed();
 await waitForModel(()=>document.querySelector('.ob-brain-connected details')?.textContent.includes(modelFailure));
 assert.ok(document.querySelector('.ob-brain-connected [role="alert"]'));
 assert.equal(button('Continue').disabled,false);
+modelFailure={reason:'The provider said: HTTP 429; status: RESOURCE_EXHAUSTED; Synthetic quota detail',quota:'zero_quota',alternative:{connectionId:'synthetic',modelId:'synthetic-free',effort:'medium'}};
+await changed();
+await waitForModel(()=>button('Use Synthetic free model'));
+assert.equal(button('Continue').disabled,true);
+await act(async()=>button('Use Synthetic free model').click());
+await waitForModel(()=>button('Continue')?.disabled===false);
+assert.equal(chosenModel.modelId,'synthetic-free');
 await act(async()=>root.unmount());
 assert.equal(stream.closed,true);
 const beforeClosed=modelReads;

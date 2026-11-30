@@ -264,6 +264,8 @@ export interface ModelConnection {
 
 export interface ModelIssue {
   reason: string;
+  quota?: 'zero_quota' | 'daily_quota' | 'credits_depleted';
+  alternative?: ModelSelection;
 }
 
 export interface ModelsResponse {

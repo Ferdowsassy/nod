@@ -4120,6 +4120,58 @@ describe('model connections', { skip: !process.env.TEST_DATABASE_URL }, () => {
     },
   );
 
+  test('a model with zero quota or no credit offers a model on the same key that answered its check', async (t) => {
+    const f = await fixture(t);
+    const owner = await f.create('fixture-zero-quota-owner');
+    const failing = new Set<string>();
+    const checked: string[] = [];
+    let failure = '';
+    await owner.setSelectionCheck(async (choice) => {
+      checked.push(choice.modelId);
+      if (failing.has(choice.modelId))
+        throw Object.assign(new Error(`The selected model is unavailable. ${failure}`), {
+          providerStatus: Number(/\d{3}/.exec(failure)![0]),
+          providerRetryable: false,
+        });
+    });
+    const settled = async () => {
+      while (owner.current.checking) await new Promise((resolve) => setImmediate(resolve));
+    };
+    failure = `The provider said: 429 ${JSON.stringify({
+      error: {
+        code: 429,
+        message: `You exceeded your current quota. ${'Synthetic quota detail. '.repeat(20)}`,
+        status: 'RESOURCE_EXHAUSTED',
+        details: [
+          { violations: [{ quotaId: 'GenerateRequestsPerDay-FreeTier', quotaValue: '0' }] },
+        ],
+      },
+    })}`;
+    failing.add('gpt-6.1-sol');
+    const connectionId = await owner.addKey('openai', 'fixture-zero-quota-key');
+    await settled();
+    assert.deepEqual(checked, ['gpt-6.1-sol', 'gpt-6-luna']);
+    assert.equal(owner.view().selectionIssue!.quota, 'zero_quota');
+    assert.deepEqual(owner.view().selectionIssue!.alternative, {
+      connectionId,
+      modelId: 'gpt-6-luna',
+      effort: 'medium',
+    });
+
+    failure = 'The provider said: HTTP 402; This request requires more credits.';
+    failing.add('gpt-6-luna');
+    await owner.select({ connectionId, modelId: 'gpt-6-luna', effort: 'medium' });
+    await settled();
+    assert.equal(owner.view().selectionIssue!.quota, 'credits_depleted');
+    assert.equal(owner.view().selectionIssue!.alternative, undefined);
+
+    failure = 'The provider said: HTTP 400; Synthetic invalid request.';
+    checked.length = 0;
+    await owner.select({ connectionId, modelId: 'gpt-6.1-sol', effort: 'medium' });
+    await settled();
+    assert.deepEqual(checked, ['gpt-6.1-sol']);
+  });
+
   test('OpenAI connections keep their regions through selection, refresh and restart', async (t) => {
     const f = await fixture(t);
     const { createPiModelBackend } = await import('../src/providers/pi/models.ts');

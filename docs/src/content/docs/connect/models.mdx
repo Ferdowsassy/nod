@@ -13,6 +13,8 @@ Your requests go to the service you connect. Paid providers bill you for use. To
 
 Nod checks the selected model in the background. You can continue setup as soon as Nod saves the connection and selects a model. Chat shows a small status while the check runs. It disappears when the check succeeds. If the check fails, chat shows the service's reason and a link to **Models**. A check the service turns away only because it's busy for now, such as a rate limit or a model at capacity (HTTP 429), doesn't count as a failure; a 429 for a used-up quota or billing limit does.
 
+When the check shows that your account has no quota for the model (a quota limit of 0) or not enough credit for it (HTTP 402, other than a spending limit you set on the key), the model can't answer, so setup won't continue on it. Nod sends the same tiny request to up to three of the lowest-priced other models on that connection, picked from the connection's catalog, and offers the highest-priced one that answered, such as a model with a free tier. Select **Use** with that model's name, choose another model, or use a different provider. These checks count in **Usage** like any other request. A daily quota error doesn't block setup, because the quota comes back.
+
 A model discovery failure shows the service name, HTTP status and service reason when available, including Mistral's reason when it rejects a key. Nod removes the connection key.
 
 ## Supported connections

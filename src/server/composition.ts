@@ -268,6 +268,7 @@ export interface ApplicationAdapters {
   classificationCurator?: MemoryCurator;
   imageCurator?: MemoryCurator;
   onboardingCurator?: MemoryCurator;
+  modelCheck?: (choice: ModelSelection) => MemoryCurator;
   decisions?: DecisionModel;
   trustModel?: 'selected' | 'llm' | 'decision';
   trustDecisions?: DecisionModel;
@@ -420,28 +421,29 @@ export function createDefaultAdapters(
     configured: () => models.configured,
     traces,
   });
-  const selectedCurator = createPiMemoryCurator({
-    get provider() {
-      return models.current.provider;
-    },
-    resolve: async () => {
-      const access = await models.resolve();
-      return {
-        ...access,
-        effort: checkEffort(access.definition.choice.efforts),
-        ...(access.textModel
-          ? {
-              textModel: {
-                ...access.textModel,
-                effort: checkEffort(access.textModel.definition.choice.efforts),
-              },
-            }
-          : {}),
-      };
-    },
-    configured: () => models.configured,
-    traces,
-  });
+  const checkCurator = (choice?: ModelSelection) =>
+    createPiMemoryCurator({
+      get provider() {
+        return models.current.provider;
+      },
+      resolve: async () => {
+        const access = await models.resolve(false, choice);
+        return {
+          ...access,
+          effort: checkEffort(access.definition.choice.efforts),
+          ...(access.textModel
+            ? {
+                textModel: {
+                  ...access.textModel,
+                  effort: checkEffort(access.textModel.definition.choice.efforts),
+                },
+              }
+            : {}),
+        };
+      },
+      configured: () => models.configured,
+      traces,
+    });
   const decisions = createDecisionModel({
     reserve: (maximumUsd) => models.reserve(maximumUsd),
     configured: () => {
@@ -664,7 +666,8 @@ export function createDefaultAdapters(
       resolve: () => models.resolveImage(),
       traces,
     }),
-    onboardingCurator: selectedCurator,
+    onboardingCurator: checkCurator(),
+    modelCheck: checkCurator,
     decisions,
     trustModel,
     trustDecisions,
@@ -922,8 +925,8 @@ async function initializeApplication(
   const onboardingCurator = adapters.onboardingCurator
     ? ledger.curator(adapters.onboardingCurator)
     : curator;
-  void adapters.models?.setSelectionCheck(() =>
-    onboardingCurator.curate({
+  void adapters.models?.setSelectionCheck((choice) =>
+    (adapters.modelCheck ? ledger.curator(adapters.modelCheck(choice)) : onboardingCurator).curate({
       task: 'check',
       instructions: 'Return only {"ok":true}.',
       input: {},

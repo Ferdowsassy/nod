@@ -23,10 +23,15 @@ function formatRetryDelay(retryAfterMs?: number) {
   return `about ${amount} ${unit}${amount === 1 ? '' : 's'}`;
 }
 
+function creditsGuidance(prepayment: boolean) {
+  return prepayment
+    ? 'This account has no prepayment credits. Add credits with the provider or choose another connection.'
+    : 'The provider needs more credits for this request. Add credits with the provider or choose another model.';
+}
+
 export function modelFailureAdvice(text: string) {
   const quota = modelQuotaFailure(text);
-  if (quota?.kind === 'credits_depleted')
-    return 'This account has no prepayment credits. Add credits with the provider or choose another connection.';
+  if (quota?.kind === 'credits_depleted') return creditsGuidance(quota.prepayment);
   if (quota?.kind === 'zero_quota')
     return 'This account has no quota for this model. Check its access or choose another model.';
   const oversized = text.match(
@@ -83,9 +88,8 @@ export function describeModelFailure(text: string): ModelFailureSummary | undefi
   if (quota?.kind === 'credits_depleted') {
     return {
       kind: 'credits_depleted',
-      title: 'Prepayment credits depleted',
-      guidance:
-        'This account has no prepayment credits. Add credits with the provider or choose another connection.',
+      title: quota.prepayment ? 'Prepayment credits depleted' : 'Not enough credits',
+      guidance: creditsGuidance(quota.prepayment),
       model,
       status,
       details,
@@ -139,7 +143,15 @@ export function describeModelFailure(text: string): ModelFailureSummary | undefi
 export function modelQuotaFailure(text: string) {
   const normalized = text.replace(/["']/g, '').replace(/\\n/g, ' ');
   if (/\bprepayment credits are depleted\b/i.test(normalized))
-    return { kind: 'credits_depleted' as const };
+    return { kind: 'credits_depleted' as const, prepayment: true };
+  const status =
+    [...normalized.matchAll(/\bHTTP\s*(\d{3})\b/gi)].at(-1)?.[1] ??
+    /^\s*(\d{3})\b/.exec(normalized)?.[1];
+  if (
+    (status === '402' || (!status && /\brequires more credits\b/i.test(normalized))) &&
+    !/key[_ -]limit|key has reached its/i.test(normalized)
+  )
+    return { kind: 'credits_depleted' as const, prepayment: false };
   if (!/\b(?:429|quota|quotaValue|RESOURCE_EXHAUSTED)\b/i.test(normalized)) return;
   const kind = /\b(?:quotaValue|limit):\s*0(?!\d|\.\d)/i.test(normalized)
     ? ('zero_quota' as const)
