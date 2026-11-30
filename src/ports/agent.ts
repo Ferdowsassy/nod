@@ -134,6 +134,7 @@ export interface RuntimeContext {
   automatic?: boolean;
   speech?: { mode: SpeechReplyMode; available: boolean };
   firstConversationTurn?: boolean;
+  scheduleOffer?: { scheduled: string[] };
   replyTo?: {
     id: string;
     role: string;

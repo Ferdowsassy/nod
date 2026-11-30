@@ -34,6 +34,7 @@ export interface Session {
   event(summary: string, sources?: string[]): Promise<string>;
   waitForTurn(turnId: string): Promise<void>;
   settle(): Promise<void>;
+  rewind(hours: number): Promise<void>;
   reset(): Promise<void>;
   assistantCount(): Promise<number>;
   lastReply(): Promise<string>;
@@ -555,6 +556,23 @@ export function createSession(options: {
         await sleep(1000);
       }
       throw new Error('The scenario exceeded its time limit.');
+    },
+    async rewind(hours) {
+      await settle();
+      const id = await thread();
+      const shift = `${hours} hours`;
+      await pool.query(
+        'UPDATE messages SET created_at=created_at-$2::interval WHERE thread_id=$1',
+        [id, shift],
+      );
+      await pool.query(
+        'UPDATE turns SET created_at=created_at-$2::interval, started_at=started_at-$2::interval, finished_at=finished_at-$2::interval WHERE thread_id=$1',
+        [id, shift],
+      );
+      await pool.query(
+        'UPDATE tasks SET created_at=created_at-$2::interval, updated_at=updated_at-$2::interval, closed_at=closed_at-$2::interval WHERE turn_id IN (SELECT id FROM turns WHERE thread_id=$1)',
+        [id, shift],
+      );
     },
     async reset() {
       taskFrom = userMessages.length;

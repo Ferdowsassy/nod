@@ -2767,6 +2767,19 @@ async function executeTurn(turn: any, dependencies: ThreadDependencies) {
       } catch (error) {
         logFailure('schedule_cache_policy_failed', error, { threadId, turnId });
       }
+    const scheduleOffer =
+      !proactivity && ['user', 'task', 'resume'].includes(turn.source)
+        ? await pool
+            .query<{ title: string }>(
+              `SELECT title FROM schedules WHERE owner_id=$1 AND kind='recurring' ORDER BY created_at DESC LIMIT 10`,
+              [ownerId],
+            )
+            .then(({ rows }) => ({ scheduled: rows.map((row) => row.title) }))
+            .catch((error: unknown) => {
+              logFailure('schedule_offer_check_failed', error, { threadId, turnId });
+              return undefined;
+            })
+        : undefined;
     if (routeError) throw routeError;
     const result = await dependencies.runTurn({
       threadId,
@@ -2776,6 +2789,7 @@ async function executeTurn(turn: any, dependencies: ThreadDependencies) {
       prompt: initialPrompt,
       background: turn.background,
       ...(scheduleCache ? { scheduleCache } : {}),
+      ...(scheduleOffer ? { scheduleOffer } : {}),
       ...(routed ? { model: routed.selection } : {}),
       channel: String(turn.channel).split(':')[0],
       ...loaded.context,
