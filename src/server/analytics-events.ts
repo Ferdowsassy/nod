@@ -254,6 +254,7 @@ export const analyticsEvent = z.discriminatedUnion('event', [
             ])
             .optional(),
           provider_status: z.number().int().min(100).max(599).optional(),
+          quota_kind: z.enum(['zero_quota', 'daily_quota', 'no_credit']).optional(),
         })
         .strict(),
     })

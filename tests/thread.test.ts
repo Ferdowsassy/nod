@@ -3394,11 +3394,31 @@ test(
             [
               { kind: 'rate_limited', status: 429 },
               { failure_class: 'rate_limited', provider_status: 429 },
+              2,
             ],
-            [{ kind: 'tools_unsupported', status: 99400 }, { failure_class: 'tools_unsupported' }],
-            [undefined, { failure_class: 'unknown' }],
+            [
+              { kind: 'quota_exhausted', status: 429, quota: 'zero_quota' },
+              { failure_class: 'quota_exhausted', provider_status: 429, quota_kind: 'zero_quota' },
+              1,
+            ],
+            [
+              { kind: 'quota_exhausted', status: 402, quota: 'no_credit' },
+              { failure_class: 'quota_exhausted', provider_status: 402, quota_kind: 'no_credit' },
+              1,
+            ],
+            [
+              { kind: 'quota_exhausted', status: 429, quota: 'daily_quota' },
+              { failure_class: 'quota_exhausted', provider_status: 429, quota_kind: 'daily_quota' },
+              2,
+            ],
+            [
+              { kind: 'tools_unsupported', status: 99400 },
+              { failure_class: 'tools_unsupported' },
+              2,
+            ],
+            [undefined, { failure_class: 'unknown' }, 2],
           ] as const;
-          for (const [index, [failure, expected]] of failures.entries()) {
+          for (const [index, [failure, expected, attempts]] of failures.entries()) {
             const prompt = `Synthetic analytics model failure ${index}`;
             modelErrors.set(
               prompt,
@@ -3415,10 +3435,18 @@ test(
                   event.event === 'turn_completed' &&
                   event.properties.run_id === analyticsRuns.get(failed.turnId),
               )!;
-              const { failure_reason, failure_class, provider_status } = event.properties;
+              const { failure_reason, failure_class, provider_status, quota_kind } =
+                event.properties;
               assert.deepEqual(
-                JSON.parse(JSON.stringify({ failure_reason, failure_class, provider_status })),
+                JSON.parse(
+                  JSON.stringify({ failure_reason, failure_class, provider_status, quota_kind }),
+                ),
                 { failure_reason: 'model', ...expected },
+              );
+              assert.equal(
+                runs.filter((context) => context.turnId === failed.turnId).length,
+                attempts,
+                prompt,
               );
               assert.equal(JSON.stringify(event).includes(privateValue), false);
             } finally {

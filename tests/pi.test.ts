@@ -5417,8 +5417,24 @@ test('each model call yields one chat-format trace without image data', async ()
       undefined,
     ],
     ['Synthetic provider error.', 'unknown', undefined],
+  ] as const) {
+    const { quota: _, ...failure } = modelFailure(error);
+    assert.deepEqual(failure, { kind, ...(status ? { status } : {}) }, error);
+  }
+  for (const [error, quota] of [
+    ['Quota exceeded: GenerateRequestsPerDayPerProjectPerModel-FreeTier (HTTP 429)', 'daily_quota'],
+    ['429 {"error":{"details":[{"quotaValue":"0"}]}}', 'zero_quota'],
+    ['Insufficient credits. (HTTP 402)', 'no_credit'],
+    ['Prepayment credits are depleted.', 'no_credit'],
+    [
+      'The API key has reached its daily credit limit. (limit_source: openrouter_key_limit) (HTTP 402)',
+      undefined,
+    ],
+    ['An earlier call returned HTTP 402. This call failed. (HTTP 429)', undefined],
+    ["You've hit your usage limit (Plus plan). Try again later.", undefined],
+    ['Too many requests. (HTTP 429)', undefined],
   ] as const)
-    assert.deepEqual(modelFailure(error), { kind, ...(status ? { status } : {}) }, error);
+    assert.equal(modelFailure(error).quota, quota, error);
   assert.equal(modelFailure('Synthetic provider error.', true).kind, 'context_too_large');
   for (const errorMessage of [
     undefined,

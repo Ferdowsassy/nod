@@ -136,7 +136,12 @@ export function modelFailure(error: string, overflow = false): ModelFailure {
                   : status && status >= 400
                     ? 'invalid_request'
                     : 'unknown'));
-  return { kind, ...(status ? { status } : {}) };
+  const quota = kind === 'quota_exhausted' ? modelQuotaFailure(error)?.kind : undefined;
+  return {
+    kind,
+    ...(status ? { status } : {}),
+    ...(quota ? { quota: quota === 'credits_depleted' ? 'no_credit' : quota } : {}),
+  };
 }
 
 function text(content: string | { type: string; text?: string }[]) {

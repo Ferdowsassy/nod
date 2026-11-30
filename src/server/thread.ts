@@ -3236,6 +3236,9 @@ async function executeTurn(turn: any, dependencies: ThreadDependencies) {
               ? 'context_too_large'
               : (error.failure?.kind ?? 'unknown'),
           ...(Number.isInteger(status) && status >= 100 && status <= 599 ? { status } : {}),
+          ...(error.failure?.quota && !(error instanceof ContextLimitError)
+            ? { quota: error.failure.quota }
+            : {}),
         };
       }
       const output = modelOutputFailure(error);
@@ -3268,6 +3271,8 @@ async function executeTurn(turn: any, dependencies: ThreadDependencies) {
         ownerMessageIds.length <= 1 &&
         !(error instanceof ContextLimitError) &&
         !(error instanceof OutputLimitError) &&
+        modelFailure.quota !== 'zero_quota' &&
+        modelFailure.quota !== 'no_credit' &&
         Number(turn.retry_count ?? 0) < maxReadOnlyRetries;
       if (retryableReadOnly) {
         const requeued = await transaction(async (client) => {
@@ -3360,6 +3365,7 @@ async function executeTurn(turn: any, dependencies: ThreadDependencies) {
                   ? {
                       failure_class: modelFailure.kind,
                       ...(modelFailure.status ? { provider_status: modelFailure.status } : {}),
+                      ...(modelFailure.quota ? { quota_kind: modelFailure.quota } : {}),
                     }
                   : {}),
               }

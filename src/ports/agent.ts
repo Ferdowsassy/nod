@@ -428,6 +428,7 @@ export interface ModelFailure {
     | 'output_limit'
     | 'invalid_tool_calls';
   status?: number;
+  quota?: 'zero_quota' | 'daily_quota' | 'no_credit';
 }
 export class ModelRequestError extends Error {
   failure?: ModelFailure;
