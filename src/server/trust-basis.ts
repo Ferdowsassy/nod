@@ -80,9 +80,7 @@ export function trustDecision(words: TrustWords) {
       if (value === 'read') return { run: true, because: 'read', ...details };
       if (value === 'rule' && words.userRules) return { run: false, rule: true, ...details };
       const quote = typeof value === 'string' ? sources.get(value) : undefined;
-      return quote
-        ? { run: true, because: quote, source: value, terms: [], ...details }
-        : undefined;
+      return quote ? { run: true, because: quote, source: value, ...details } : undefined;
     },
   };
 }
@@ -105,14 +103,11 @@ export function trustBasis(
   words: TrustWords & { action?: { name: string; arguments?: Record<string, unknown> } },
 ): TrustBasis | undefined {
   if (!answer || typeof answer !== 'object') return undefined;
-  const { run, because, source, terms } = answer as {
+  const { run, because, source } = answer as {
     run?: unknown;
     because?: unknown;
     source?: unknown;
-    terms?: unknown;
   };
-  if ([terms].flat().some((term) => (term as { same?: unknown } | null)?.same === false))
-    return undefined;
   const cited =
     typeof source === 'string'
       ? source
