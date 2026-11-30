@@ -185,7 +185,7 @@ In [Product health](https://eu.posthog.com/project/231804/dashboard/1036780) and
 
 Use `request_kind` to separate main chat and task calls, observers, helpers, compaction, cache warming, auxiliary calls, and the existing non-agent purposes. Group older calls without the field as not instrumented. `attempt>1` counts a known retry, not a failed task. Attempt numbers are available for agent and curator calls; other paths can omit them. Do not infer retries from a repeated model, a failed call, or an absent attempt number. Late compaction and cache-warming calls can arrive after the segment result; include them without changing that result.
 
-A `reply` result requires a committed normal text, file, or visual reply and successful execution. A successful segment that started a task without a normal reply is `task_started`; releases 0.10.1 to 0.10.4 sent these as `no_reply`. Questions and sign-in requests are `needs_owner`; an empty successful observer check is `no_reply`. These results do not establish semantic usefulness, chat-service delivery, or whole-task completion across resumed segments. New fields have no historical backfill.
+A `reply` result requires a committed normal text, file, or visual reply and successful execution. A successful segment that started a task without a normal reply is `task_started`; releases 0.10.1 to 0.10.5 sent these as `no_reply`. Questions and sign-in requests are `needs_owner`; an empty successful observer check is `no_reply`. These results do not establish semantic usefulness, chat-service delivery, or whole-task completion across resumed segments. New fields have no historical backfill.
 
 ### Maintain insights
 
