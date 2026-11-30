@@ -1159,6 +1159,10 @@ test('a card goes only into the approved fields on the approved sites and stays 
     await assert.rejects(computer.act('shop', { action: 'snapshot' }));
     assert.equal(snapshots, beforeFailure);
     model.failMasks = false;
+    model.lostContexts = 1;
+    await computer.act('shop', { action: 'snapshot' });
+    assert.equal(model.lostContexts, 0);
+    assert.equal(snapshots, beforeFailure + 1);
     assert.doesNotMatch(seen, /4242|: 737/);
     assert.match(seen, /"Expiry"[^\n]*: 08\/30/);
     await assert.rejects(

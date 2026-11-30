@@ -247,6 +247,23 @@ export async function openDevtools(url: string, targetId: string, signal?: Abort
     shadows?: 'document' | 'focus',
     strict = Boolean(shadows),
   ) {
+    try {
+      return await framePass(expression, shadows, strict);
+    } catch (error) {
+      if (
+        !(error instanceof Error) ||
+        !/Cannot find context with specified id|Execution context was destroyed/.test(error.message)
+      )
+        throw error;
+      return framePass(expression, shadows, strict);
+    }
+  }
+
+  async function framePass(
+    expression: string,
+    shadows: 'document' | 'focus' | undefined,
+    strict: boolean,
+  ) {
     const results: Array<FocusedField & { value: unknown }> = [];
     for (const session of [...sessions]) {
       const frames = await tree(session).catch((error) => {

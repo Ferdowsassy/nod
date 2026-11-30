@@ -243,6 +243,7 @@ export type DevtoolsModel = {
   evaluate?(expression: string): unknown;
   masked?: boolean;
   failMasks?: boolean;
+  lostContexts?: number;
   steal?: { after: number; field: string };
 };
 
@@ -372,6 +373,19 @@ export async function fakeDevtools(model: DevtoolsModel) {
         });
       if (message.method === 'Runtime.evaluate' && message.params.throwOnSideEffect)
         return reply({ exceptionDetails: { text: 'Side-effect checks need a real browser.' } });
+      if (
+        message.method === 'Runtime.evaluate' &&
+        model.lostContexts &&
+        String(message.params.expression).includes('globalThis.__nodMaskedStyles') &&
+        String(message.params.expression).includes("if (!true) return ''")
+      ) {
+        model.lostContexts--;
+        return send({
+          id: message.id,
+          error: { message: 'Cannot find context with specified id' },
+          sessionId: session,
+        });
+      }
       if (
         message.method === 'Runtime.evaluate' &&
         model.failMasks &&
