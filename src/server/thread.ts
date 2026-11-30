@@ -3342,7 +3342,9 @@ async function executeTurn(turn: any, dependencies: ThreadDependencies) {
             outcome === 'succeeded'
               ? replyCommitted
                 ? 'reply'
-                : 'no_reply'
+                : taskStarted
+                  ? 'task_started'
+                  : 'no_reply'
               : outcome === 'waiting_user' || outcome === 'waiting_credentials'
                 ? 'needs_owner'
                 : outcome,
