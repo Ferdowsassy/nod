@@ -1016,10 +1016,10 @@ test(
           /action review model is unavailable/i,
         );
         assert.equal(checks.length, 1);
-        assert.ok(checks.every((request) => request.model === 'gpt-6.1-sol'));
+        assert.ok(checks.every((request) => request.model === 'gpt-6.2-sol'));
         assert.deepEqual(
           checks.map((request) => request.reasoning?.effort),
-          ['low'],
+          ['medium'],
         );
         assert.equal(localChoice.models!.view().selection?.modelId, audioModel.id);
         await localChoice.models!.select(models.selection!);
