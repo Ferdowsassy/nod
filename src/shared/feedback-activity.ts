@@ -52,7 +52,6 @@ const fields: Record<string, Record<string, readonly unknown[] | number>> = {
       '/pages',
       '/settings',
       '/browser',
-      '/credentials',
       '/payments',
       '/not-found',
     ],

@@ -4,6 +4,8 @@ type UiPreference =
   | 'nod.artifact-width'
   | 'nod.pages-view'
   | 'nod.pages-sort'
+  | 'nod.trace-open'
+  | 'nod.trace-width'
   | `nod.feedback.discovery.${string}`
   | `nod.feedback.report.${string}`;
 
