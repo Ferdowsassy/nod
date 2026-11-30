@@ -4120,24 +4120,34 @@ describe('model connections', { skip: !process.env.TEST_DATABASE_URL }, () => {
     },
   );
 
-  test('a model with zero quota or no credit offers a model on the same key that answered its check, and onboarding adds one same-key backup', async (t) => {
+  test('a model with zero quota or no credit offers the best same-key model that answers, and setup adds one same-key backup', async (t) => {
     const f = await fixture(t);
-    const owner = await f.create('fixture-zero-quota-owner');
-    const failing = new Set<string>();
-    const checked: string[] = [];
-    let failure = '';
-    await owner.setSelectionCheck(async (choice) => {
-      checked.push(choice.modelId);
-      if (failing.has(choice.modelId))
-        throw Object.assign(new Error(`The selected model is unavailable. ${failure}`), {
-          providerStatus: Number(/\d{3}/.exec(failure)![0]),
-          providerRetryable: false,
-        });
+    const { agentModels, memoryModels } = await import('../src/shared/model-defaults.ts');
+    const google = await f.backend.catalog('google', 'api_key');
+    const recommended = google.find((item) => item.choice.id === agentModels.google)!;
+    const light = google.find((item) => item.choice.id === memoryModels.google)!;
+    const price = (id: string, input: number, output: number) => ({
+      ...light,
+      spec: { ...light.spec, id, cost: { ...(light.spec.cost as object), input, output } },
+      choice: { ...light.choice, id, name: id },
     });
-    const settled = async () => {
-      while (owner.current.checking) await new Promise((resolve) => setImmediate(resolve));
-    };
-    failure = `The provider said: 429 ${JSON.stringify({
+    const definitions = [
+      price('synthetic-pricier', 50, 50),
+      recommended,
+      price('synthetic-free', 0, 0),
+      light,
+      price('synthetic-capable', 1.9, 9.9),
+      price('synthetic-cheap', 0.1, 0.1),
+    ];
+    const backend = {
+      ...f.backend,
+      catalog: async () => definitions,
+      connectKey: async (_provider: string, credential: unknown) => ({
+        credential,
+        models: definitions,
+      }),
+    } as typeof f.backend;
+    const zeroQuota = `The provider said: 429 ${JSON.stringify({
       error: {
         code: 429,
         message: `You exceeded your current quota. ${'Synthetic quota detail. '.repeat(20)}`,
@@ -4147,37 +4157,75 @@ describe('model connections', { skip: !process.env.TEST_DATABASE_URL }, () => {
         ],
       },
     })}`;
-    failing.add('gpt-6.1-sol');
-    const connectionId = await owner.addKey('openai', 'fixture-zero-quota-key');
-    await settled();
-    assert.deepEqual(checked, ['gpt-6.1-sol', 'gpt-6-luna']);
-    assert.equal(owner.view().selectionIssue!.quota, 'zero_quota');
-    const answered = { connectionId, modelId: 'gpt-6-luna', effort: 'medium' };
-    assert.deepEqual(owner.view().selectionIssue!.alternative, answered);
-    await owner.addStarterBackup();
-    assert.deepEqual(owner.view().backups, [answered]);
-    await owner.setBackups([{ ...answered, effort: 'low' }]);
-    await owner.addStarterBackup();
-    assert.deepEqual(owner.view().backups, [{ ...answered, effort: 'low' }]);
+    const owner = async (name: string, failing: string[], failure = zeroQuota) => {
+      const service = await f.create(`fixture-${name}-owner`, backend);
+      const checked: string[] = [];
+      const failed = new Set(failing);
+      const state = { failure };
+      await service.setSelectionCheck(async (choice) => {
+        checked.push(choice.modelId);
+        if (failed.has(choice.modelId))
+          throw Object.assign(new Error(`The selected model is unavailable. ${state.failure}`), {
+            providerStatus: Number(/\d{3}/.exec(state.failure)![0]),
+            providerRetryable: false,
+          });
+      });
+      const connectionId = await service.addKey('google', `fixture-${name}-key`);
+      while (service.current.checking) await new Promise((resolve) => setImmediate(resolve));
+      const pick = (modelId: string) => ({ connectionId, modelId, effort: 'medium' as const });
+      return { service, checked, failed, state, connectionId, pick };
+    };
+    const id = (item: { choice: { id: string } }) => item.choice.id;
 
-    const healthy = await f.create('fixture-starter-backup-owner');
-    await healthy.setSelectionCheck(async () => {});
-    const healthyId = await healthy.addKey('openai', 'fixture-starter-backup-key');
-    await healthy.addStarterBackup();
-    assert.deepEqual(healthy.view().backups, [{ ...answered, connectionId: healthyId }]);
+    const first = await owner('zero-quota', [id(recommended)]);
+    assert.deepEqual(first.checked, [id(recommended), id(light)]);
+    assert.equal(first.service.view().selectionIssue!.quota, 'zero_quota');
+    assert.deepEqual(first.service.view().selectionIssue!.alternative, first.pick(id(light)));
+    await first.service.addStarterBackup();
+    assert.deepEqual(first.service.view().backups, [first.pick(id(light))]);
+    await first.service.setBackups([{ ...first.pick(id(light)), effort: 'low' }]);
+    await first.service.addStarterBackup();
+    assert.deepEqual(first.service.view().backups, [{ ...first.pick(id(light)), effort: 'low' }]);
 
-    failure = 'The provider said: HTTP 402; This request requires more credits.';
-    failing.add('gpt-6-luna');
-    await owner.select({ connectionId, modelId: 'gpt-6-luna', effort: 'medium' });
-    await settled();
-    assert.equal(owner.view().selectionIssue!.quota, 'credits_depleted');
-    assert.equal(owner.view().selectionIssue!.alternative, undefined);
+    const capable = await owner('capable', [id(recommended), id(light)]);
+    assert.deepEqual(capable.checked, [id(recommended), id(light), 'synthetic-capable']);
+    assert.deepEqual(
+      capable.service.view().selectionIssue!.alternative,
+      capable.pick('synthetic-capable'),
+    );
 
-    failure = 'The provider said: HTTP 400; Synthetic invalid request.';
-    checked.length = 0;
-    await owner.select({ connectionId, modelId: 'gpt-6.1-sol', effort: 'medium' });
-    await settled();
-    assert.deepEqual(checked, ['gpt-6.1-sol']);
+    const cheapest = await owner('cheapest', [id(recommended), id(light), 'synthetic-capable']);
+    assert.deepEqual(cheapest.checked, [
+      id(recommended),
+      id(light),
+      'synthetic-capable',
+      'synthetic-free',
+    ]);
+    assert.deepEqual(
+      cheapest.service.view().selectionIssue!.alternative,
+      cheapest.pick('synthetic-free'),
+    );
+
+    const none = await owner(
+      'no-credit',
+      definitions.map(id),
+      'The provider said: HTTP 402; This request requires more credits.',
+    );
+    assert.equal(none.checked.length, 4);
+    assert.equal(none.service.view().selectionIssue!.quota, 'credits_depleted');
+    assert.equal(none.service.view().selectionIssue!.alternative, undefined);
+
+    first.state.failure = 'The provider said: HTTP 400; Synthetic invalid request.';
+    await first.service.select(first.pick(id(light)));
+    while (first.service.current.checking) await new Promise((resolve) => setImmediate(resolve));
+    first.checked.length = 0;
+    await first.service.select(first.pick(id(recommended)));
+    while (first.service.current.checking) await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(first.checked, [id(recommended)]);
+
+    const healthy = await owner('starter-backup', []);
+    await healthy.service.addStarterBackup();
+    assert.deepEqual(healthy.service.view().backups, [healthy.pick(id(light))]);
   });
 
   test('OpenAI connections keep their regions through selection, refresh and restart', async (t) => {

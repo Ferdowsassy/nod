@@ -523,35 +523,55 @@ export function createModelService(options: {
       });
     pendingCheck = check;
   }
-  async function workingModel(row: ModelRecord, current: ModelSelection) {
+  function sameConnectionModels(row: ModelRecord, current: ModelSelection) {
     const cost = (model: ModelDefinition) => {
       const price = modelPricing(model);
-      return price && price !== 'variable' ? price.input + price.output : Number.MAX_VALUE;
+      return price && price !== 'variable' ? price.input + price.output : undefined;
     };
-    const candidates = row.models
-      .filter(
-        (model) =>
-          model.choice.id !== current.modelId &&
-          !model.choice.audio &&
-          model.choice.efforts.length > 0 &&
-          !service.issue({ connectionId: row.id, modelId: model.choice.id }),
-      )
-      .toSorted((a, b) => cost(a) - cost(b))
-      .slice(0, 3)
+    const selected = row.models.find((model) => model.choice.id === current.modelId);
+    const ceiling = (selected && cost(selected)) ?? Number.MAX_VALUE;
+    const usable = row.models.filter(
+      (model) =>
+        model !== selected &&
+        !model.choice.audio &&
+        model.choice.efforts.length > 0 &&
+        !service.issue({ connectionId: row.id, modelId: model.choice.id }),
+    );
+    const recommended = defaultModel(
+      row.provider,
+      row.models.map((model) => model.choice),
+      row.method,
+    )?.id;
+    const capable = usable
+      .filter((model) => cost(model) !== undefined && cost(model)! <= ceiling)
+      .toSorted((a, b) => cost(b)! - cost(a)!);
+    const cheapest = usable.toSorted(
+      (a, b) => (cost(a) ?? Number.MAX_VALUE) - (cost(b) ?? Number.MAX_VALUE),
+    );
+    const better = [
+      ...new Set([
+        capable.find((model) => model.choice.id === recommended),
+        capable.find((model) => model.choice.id === memoryModels[row.provider]),
+        ...capable,
+      ]),
+    ].filter((model) => model !== undefined);
+    return [...new Set([...better.slice(0, 2), cheapest[0]])]
+      .filter((model) => model !== undefined)
       .map((model) => ({
         connectionId: row.id,
         modelId: model.choice.id,
         effort: defaultEffort(model.choice),
       }));
-    const answered = await Promise.all(
-      candidates.map((choice) =>
-        selectionCheck!(choice).then(
-          () => choice,
-          () => undefined,
-        ),
-      ),
-    );
-    return answered.findLast(Boolean);
+  }
+  async function workingModel(row: ModelRecord, current: ModelSelection) {
+    for (const choice of sameConnectionModels(row, current))
+      if (
+        await selectionCheck!(choice).then(
+          () => true,
+          () => false,
+        )
+      )
+        return choice;
   }
   function requested(row: ModelRecord | undefined, modelId: string | undefined) {
     const chosen = row?.models.find((model) => model.choice.id === modelId);
@@ -1417,10 +1437,12 @@ export function createModelService(options: {
     async addStarterBackup() {
       const current = selection;
       if (backups.length || !current) return;
-      const choice = service.current.issue?.alternative ?? lightModel();
-      const definition = rows
-        .find((row) => row.id === current.connectionId && row.status === 'connected')
-        ?.models.find((model) => model.choice.id === choice?.modelId);
+      const row = rows.find(
+        (item) => item.id === current.connectionId && item.status === 'connected',
+      );
+      const choice =
+        service.current.issue?.alternative ?? (row && sameConnectionModels(row, current)[0]);
+      const definition = row?.models.find((model) => model.choice.id === choice?.modelId);
       if (
         !choice ||
         !definition ||
