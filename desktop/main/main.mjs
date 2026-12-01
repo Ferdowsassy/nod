@@ -3921,12 +3921,20 @@ else {
             throw new Error(`HTTP ${response.status}`);
         },
         recover: async (error) => {
+          if (!(await confirmRestart())) return;
+          const shown = [...engineWindows].some(
+            (window) => !window.isDestroyed() && window.isVisible(),
+          );
           void writeDiagnostic(
             `Local engine did not respond after sleep (${error?.message || 'health_failed'}). Restarting.`,
             { event: 'wake_recovery' },
           ).catch(() => {});
-          await stopEngine().catch(() => {});
-          if (!quitting && !remoteConnection) await prepare({ retry: true });
+          await stopEngine();
+          if (quitting || remoteConnection) return;
+          await prepare({ retry: true });
+          if (status.phase === 'error') {
+            if (!openWindow()) showSettings('general', true);
+          } else if (shown) showEngine({ focus: false });
         },
       });
       configureAppSession();
