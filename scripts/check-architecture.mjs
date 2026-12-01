@@ -16,9 +16,9 @@ async function files(directory) {
   ).flat();
 }
 
-const root = resolve('.');
-const sourceRoot = resolve('src');
-const desktopRoot = resolve('desktop');
+const root = resolve(import.meta.dirname, '..');
+const sourceRoot = resolve(root, 'src');
+const desktopRoot = resolve(root, 'desktop');
 const failures = [];
 const vendor =
   /^(?:@earendil-works\/|@composio\/|@chat-adapter\/|@whiskeysockets\/|@1password\/|@modelcontextprotocol\/|@huggingface\/|@pedrobef\/|@spelling-creator\/|@audio\/|chat$|agent-browser$|posthog-node$|pi-web-access(?:\/|$))/;
