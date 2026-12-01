@@ -16,7 +16,15 @@ Ask in chat. For example:
 - "Every weekday at 8:00, summarize my calendar and anything urgent in my inbox."
 - "Tomorrow at 15:00, remind me to call the landlord."
 
-A schedule runs **One time** or is **Recurring**. Nod tells you when it's saved and when it runs next. If you ask for a schedule that's already active with the same name or instruction, time and chat, Nod keeps the one you have instead of adding a copy, and uses the model you named for it, if any. When you hand Nod work that needs follow-up, it can also plan its own check-in, such as "I'll look for a reply on Friday". Check-ins are schedules too.
+A schedule runs **One time** or is **Recurring**. Nod tells you when it's saved and when it runs next. If you ask for a schedule that's already active with the same name or instruction, timing and watched apps, Nod keeps the one you have instead of adding a copy, and uses the model you named for it, if any. When you hand Nod work that needs follow-up, it can also plan its own check-in, such as "I'll look for a reply on Friday". Check-ins are schedules too.
+
+When you tell Nod a check is part of your routine, ask about a change you are waiting for, such as a price drop, or ask for the same check again, Nod can suggest a schedule at the end of the result, such as “Want me to check every weekday at 8?” Reply to accept it or give a different time. It doesn't suggest one after quick lookups such as the weather, or after one-off questions.
+
+### Get results on your phone
+
+When you save a new schedule and haven't connected Telegram or WhatsApp yet, Nod asks "Get the result on your phone too?" In chat, the question appears as its own card after Nod's answer. When the schedule is saved by a task you started, it appears under that task's approval card as soon as the schedule is saved, or under the task's latest message when no approval was needed. After you schedule a finished task from **Tasks**, it appears under the "Scheduled" confirmation. Select **Telegram** or **WhatsApp** to open that channel's setup in **Channels**, where you connect it yourself. The question never connects anything or changes the schedule.
+
+Select **Not now** to stop the question for good. Nod also stops asking once a channel is connected, and removes a question it already showed. It doesn't ask when Nod finds you already have the same schedule, when you change a schedule, or for schedules saved by scheduled runs or background work. If you don't answer, the chat card stays under Nod's answer until you answer it or save another new schedule in chat, which moves it under the newer answer. After the **Tasks** form, the question stays until you answer it, leave **Tasks** or Nod shows another notice there.
 
 Nod uses your time zone, saved from your browser the first time you use Nod. Change it in **Settings → General**. If Nod doesn't know your time zone, it asks.
 
@@ -48,9 +56,9 @@ These checks are background work, like memory upkeep: they work from your first 
 
 ## Run a schedule now
 
-Open **Scheduled** and select **Run now**, the play button on a schedule's row. The row opens so you can follow the run. The new result opens when it is available. A run that failed in chat offers **Run now** too. If you changed the schedule after that run failed, Nod refuses and asks you to review it first.
+Open **Scheduled** and select **Run now**, the play button on a schedule's row. The row opens so you can follow the run. The new result opens when it is available. A run that failed in chat at the model offers **Run now** too. If you changed the schedule after that run failed, Nod refuses and asks you to review it first.
 
-The extra run uses the saved instruction and delivery channel and does its work now, even when the instruction names another day or time. The usual approval checks still apply, and the time named in the instruction never makes them ask. It does not change the next scheduled time or resume a paused schedule. You can also run a completed one-time schedule again.
+The extra run uses the saved instruction and does its work now, even when the instruction names another day or time. The usual approval checks still apply, and the time named in the instruction never makes them ask. It does not change the next scheduled time or resume a paused schedule. You can also run a completed one-time schedule again.
 
 The button shows **Queued**, **Working**, or **Needs your input** while a run is active. You cannot start another run until that run ends. A recurring schedule skips timed runs that fall due while a run is queued or working; a run waiting for your answer gives way to the next timed run. A one-time schedule waits for the active run to end.
 
@@ -67,19 +75,19 @@ flowchart TD
   due[Schedule is due]:::accent --> run[Nod runs it<br/>in the background]
   run --> check[Trust check<br/>against your instruction]
   check --> useful{{Something you asked to get,<br/>a useful result or a question?}}
-  useful -- yes --> send[Message in the chat<br/>where you set it up]:::go
+  useful -- yes --> send[Message in Nod and the<br/>chat app you used last]:::go
   useful -- no --> quiet[Stays quiet]:::muted
 ```
 
 - **It runs next to your chat.** A schedule doesn't wait for the conversation, and the conversation doesn't wait for it.
 - **Follow a run in Scheduled.** The schedule shows what Nod is doing, such as reading files or using an app. Open the live line to see recent completed activity when it is available.
 - **What you asked to get arrives every time.** A summary, brief or reminder comes on every run. A watch or check-in messages you only when something needs you, such as a real price drop, a problem or a question. Routine checks stay quiet.
-- **A failed run tells you.** If a run stops on an error, Nod sends a short message that names the schedule and says what stopped it, so a missing summary never goes unnoticed.
-- **It replies where you asked.** A schedule you set up on Telegram sends its messages to Telegram.
+- **A run that doesn't happen tells you why.** If a run stops on an error or on your [spending limit](/use/spending/), Nod sends a short message that names the schedule and says what stopped it, so a missing summary never goes unnoticed. When the run stopped at the model, the message also offers **Run now**; when it stopped at your spending limit, it links to **Usage** instead. The message stays in the chat, so you see it when you next open Nod. A watch with nothing new stays quiet, unless it ran late or after skipped runs; then Nod still posts when it was due and what was skipped.
+- **It finds you where you are.** A schedule's results always show in Nod, and also go to the chat app you used last, Telegram or WhatsApp, if you've written from one.
 - **Corrections keep the rest.** Nod keeps the owner request and later changes used to set up the schedule. “Every hour instead” changes timing. “Send it to Lena instead” changes the recipient. Other limits stay in effect, and a later “only summarize” removes an earlier send request. Timing changes keep their owner request even when the work instruction stays the same. There is no ten-change reset.
 - **Approvals still apply.** Each outside action passes the same [trust check](/trust/approvals/). The checker gets the saved owner inputs in order, the exact proposal a reply answered, and the run time. Earlier eligible owner messages can explain “it” or “that folder”; they cannot grant another action. Chat, tasks and schedules use the same source-selection rules. LLM and decision-model checks receive the same evidence. If your instructions do not cover an action, Nod asks first. If the check cannot decide, the action does not run and Nod does not ask.
 - **A complete instruction approval has a clear scope.** When you approve a new complete schedule instruction, Nod shows its future work, targets, timing and limits. That approval can cover the recurring work it describes. Approving a name or timing change changes only those fields. Approving one email never grants recurring sends.
-- **Saved instructions stay traceable.** Each run keeps its execution request, run time and owner inputs. Required messages that become withdrawn or unavailable cannot return as permission. Nod then refuses work that needs them. You can save a complete replacement in **Schedules**, or approve a complete replacement Nod proposes. A check that cannot process the complete request refuses it; it never drops older limits to fit. Existing schedules keep their known instruction without guessed earlier context. Some schedules changed through an older Nod version have incomplete permission history. To use them again, edit their complete instruction in **Schedules**, or approve a complete replacement that Nod proposes.
+- **Saved instructions stay traceable.** Each run keeps its execution request, run time and owner inputs. Nod checks your words when it saves an instruction. Stopping a later request, or a model error after the save, doesn't undo a saved schedule. To change one, edit, pause or delete it in **Schedules**. A check that cannot process the complete request refuses it; it never drops older limits to fit. Existing schedules keep their known instruction without guessed earlier context. Some schedules changed through an older Nod version have incomplete permission history. To use them again, edit their complete instruction in **Schedules**, or approve a complete replacement that Nod proposes.
 - **One run at a time.** While a run is still queued or working, a recurring schedule skips its next runs. A run waiting for your answer doesn't hold up the schedule: the next timed run replaces it and asks again if it needs to, and editing or deleting the schedule ends it. A one-time schedule waits for the active run to end. A run does its work itself and can't set up more schedules.
 - **Watches skip unchanged runs.** When a recurring check can only find something new after a change in your connected accounts, such as waiting for a reply, Nod saves which accounts it watches. Before each run, Nod checks those accounts for new mail, changed events or app activity without a model call, and skips the run when nothing changed since the last finished run. The first run, and the run after a failed or stopped one, always run. Reminders, digests, websites and checks tied to a time don't skip.
 
@@ -89,13 +97,13 @@ Each run is one line with its time, status, the start of its result and its cost
 
 ## Work Nod starts on its own
 
-Nod watches Gmail and Google Calendar on its own, prepares useful work privately and messages you only when it's worth it. See [Nudges](/use/nudges/). Turn on **Automatic preparation** in **Settings → Notifications**. New profiles start with it off. At any time, you can say what's worth interrupting you for, such as "tell me when a client emails", and Nod uses it to choose what to flag.
+Nod watches Gmail and Google Calendar on its own, prepares useful work privately and messages you only when it's worth it. See [Nudges](/use/nudges/). Turn on **Automatic preparation** in **Settings → Notifications**. New profiles start with it off. It needs a model with a known price. See [Automatic preparation allowance](/use/spending/#automatic-preparation-allowance). At any time, you can say what's worth interrupting you for, such as "tell me when a client emails", and Nod uses it to choose what to flag.
 
 How Nod checks:
 
 - **Gmail.** Nod checks for new inbox mail every 15 minutes. If a check is temporarily unavailable, it keeps the messages already found and schedules another check one to five minutes later. Each new message starts a quiet private run that decides whether there's useful work, such as preparing a reply.
 - **Google Calendar.** Nod checks for changed events every 30 minutes without a model call.
-- **Other connected apps.** No periodic check. An app event starts preparation. You can still ask Nod to read them in chat or in a schedule.
+- **Other connected apps.** No periodic check. A supported app event can start a check. You can still ask Nod to read them in chat or in a schedule.
 
 Work Nod starts on its own reads and drafts. It sends, deletes or changes something only when you've told it to do that on its own, such as "whenever Ana sends an invoice, forward it to accounting@acme.com". Anything else waits for your yes. [Your rules](/trust/approvals/#your-rules) can change both: a rule to go ahead lets an action run without asking, and a rule to ask first makes Nod ask even when your standing instruction covers the action. See [Standing instructions](/trust/approvals/#standing-instructions). To change or stop it, tell Nod, for example "stop flagging Slack messages".
 
@@ -122,14 +130,18 @@ During quiet hours, Nod keeps checking new mail and app activity, but prepares o
 ## Keep Nod running
 
 :::caution[The assistant must stay running]
-A local desktop assistant runs schedules and background work only while Nod is open and your computer is awake. A [self-hosted server](/deploy/self-host/) keeps running after you close its web or desktop client, provided the server stays awake and connected.
+A local desktop assistant runs schedules and background work only while Nod is on and your computer is awake. A [self-hosted server](/deploy/self-host/) keeps running after you close its web or desktop client, provided the server stays awake and connected.
 :::
 
-For a local assistant, closing the window keeps Nod running in the menu bar or tray. **Quit Nod** stops it. **Open at login** is on after setup; keep it on in **Settings → General** if you rely on schedules. It starts Nod when you sign in to your computer, not when the computer turns on, so after a restart or power cut nothing runs until you sign in. On a Mac with FileVault turned on, automatic login is off, so someone has to enter your password after every restart.
+For a local assistant, closing the window or pressing `Cmd+Q` keeps Nod on in the menu bar or tray, which shows the next scheduled task. **Turn Off Nod** stops it. If work is running, a task is due within a day, or Telegram or WhatsApp is connected, it first says what will stop. **Open at login** and **Keep this computer awake when plugged in** are on after setup; keep them on in **Settings → General** if you rely on schedules. See [Keep Nod running](/get-started/install-desktop/#keep-nod-running). Open at login starts Nod in the background when you sign in to your computer, not when the computer turns on, so after a restart or power cut nothing runs until you sign in. On a Mac with FileVault turned on, automatic login is off, so someone has to enter your password after every restart.
 
 If a run comes due while the assistant is stopped, it runs once when Nod is running again. If a run starts more than 10 minutes late, its instructions include the due time and start time. If later runs of a recurring schedule were skipped, the instructions also include that count. Counts of 100 or more are shown as "100 or more".
 
-You see the same in chat. The first message of a late run, or of a run after skipped ones, starts with a run track: when the run was due, the runs Nod skipped while it wasn't running, and when it ran. A recurring schedule also skips its timed runs while automatic requests to its model are paused after failed requests; those show on the track of its next run, with that reason. A run that fails at the model shows the track with why it failed, a **Run now** button and, when the model request found no network, the error code. In the desktop app's local assistant, that failure also links to [running Nod on a server](/deploy/self-host/) so schedules keep running while the computer sleeps. The track is written by Nod, not by the model.
+You see the same in chat. The first message of a late run, or of a run after skipped ones, starts with a run notice. It says first what happened, such as “Morning briefing ran late”, then, for a late run, when it was due and when it started. It also lists the runs Nod skipped while it was off or the computer was asleep, and says that you don't need to do anything. If the run sends nothing itself, Nod posts the notice on its own when the run ends.
+
+When automatic requests to a schedule's model are paused after failed requests, a recurring schedule skips its timed runs without a message if its last run already failed at the model. Otherwise its next timed run still starts once and fails with the model's reason, so you hear about the pause. The skipped runs show on the notice of the schedule's next run, with that reason. When the pause ends, the next timed run tries the model again, and tells you if it fails.
+
+A run that fails at the model or at your spending limit shows a notice headed with the schedule's name and “didn't run”, then says when it was due and why it failed. A model failure has a **Run now** button. After you select **Run now**, the notice says the run is going and that you don't need to do anything. Other failures, such as a run stopped at its 30-minute limit or interrupted by a restart, get the message without the notice. A model failure links to **Settings > Models**. When the model request found no network, the notice shows the error code in place of that link, and in the desktop app's local assistant it links to [running Nod on a server](/deploy/self-host/) so schedules keep running while the computer sleeps. A run stopped by your spending limit links to **Usage** and has no **Run now**, because a new run would stop at the limit again. After you raise or remove the limit, start it from **Scheduled**. The notice is written by Nod, not by the model.
 
 ## Related resources
 

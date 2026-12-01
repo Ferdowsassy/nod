@@ -101,10 +101,6 @@ test(
         }));
       return options.tools.find((tool) => tool.name === step.tool)!.execute(step.args);
     };
-    let storageReady!: () => void;
-    const runtimeReady = new Promise<void>((resolve) => {
-      storageReady = resolve;
-    });
     const model = { provider: 'fixture', name: 'fixture', configured: true };
     let onboardingInboxReads = 0;
     const application = await createApplication(
@@ -187,7 +183,7 @@ test(
         keyStore: { id: 'fixture', configured: true, getKey: async () => Buffer.alloc(32, 7) },
         model,
       },
-      { channels: false, runtimeReady },
+      { channels: false },
     );
     const headers = {
       host: `localhost:${port}`,
@@ -318,50 +314,29 @@ test(
         }
         assert.equal(handled.mock.callCount(), 0);
       });
-      await t.test(
-        'one backend serves setup while queued turns wait for the computer',
-        async () => {
-          const session = await application.app.inject({
-            method: 'GET',
-            url: '/api/session',
-            headers,
-          });
-          assert.equal(session.statusCode, 200);
-          const choice = await application.app.inject({
-            method: 'PATCH',
-            url: '/api/account',
-            headers,
-            payload: { usageData: false },
-          });
-          assert.equal(choice.statusCode, 200);
-          let prepared = false;
-          const preparation = application.app
-            .inject({
-              method: 'POST',
-              url: '/api/account/prepare',
-              headers,
-              payload: {},
-            })
-            .then((response) => {
-              prepared = true;
-              return response;
-            });
-          const turn = await send({ text: 'Synthetic runtime startup probe.' });
-          await delay(100);
-          assert.equal(prepared, false);
-          assert.equal((await turnStatus(turn)).status, 'queued');
-          assert.equal(contexts.length, 0);
-          storageReady();
-          assert.equal((await preparation).statusCode, 200);
-          await settle(turn, 'succeeded');
-          assert.ok(contexts.length > 0);
-          assert.equal(
-            (await application.app.inject({ method: 'GET', url: '/api/session', headers })).json()
-              .user.id,
-            session.json().user.id,
-          );
-        },
-      );
+      await t.test('one backend serves setup and runs turns', async () => {
+        const session = await application.app.inject({
+          method: 'GET',
+          url: '/api/session',
+          headers,
+        });
+        assert.equal(session.statusCode, 200);
+        const choice = await application.app.inject({
+          method: 'PATCH',
+          url: '/api/account',
+          headers,
+          payload: { usageData: false },
+        });
+        assert.equal(choice.statusCode, 200);
+        const turn = await send({ text: 'Synthetic runtime startup probe.' });
+        await settle(turn, 'succeeded');
+        assert.ok(contexts.length > 0);
+        assert.equal(
+          (await application.app.inject({ method: 'GET', url: '/api/session', headers })).json()
+            .user.id,
+          session.json().user.id,
+        );
+      });
       const assertSilent = async (
         turnId: string,
         finalText = 'Synthetic memory request handled.',
@@ -384,7 +359,7 @@ test(
             area: 'about',
             slug: 'refunds',
             text: 'Refunds go to account 1.',
-            m: [1],
+            m: [99],
             quote: 'Remember that refunds go to account 1.',
             sensitive: false,
           },
@@ -715,14 +690,6 @@ test(
             headers,
             payload: { onboardingCompleted: true },
           });
-        const introduction = async () =>
-          (
-            await application.app.inject({
-              method: 'GET',
-              url: '/api/onboarding/introduction',
-              headers,
-            })
-          ).json();
         assert.deepEqual(await application.integrations.connectedApps(), []);
         assert.equal((await session()).settings.onboardingCompleted, false);
         const turnsBefore = (await pool.query('SELECT count(*) FROM turns')).rows[0].count;
@@ -730,7 +697,6 @@ test(
         model.configured = false;
         assert.equal((await complete()).statusCode, 409);
         assert.equal((await session()).settings.onboardingCompleted, false);
-        assert.deepEqual(await introduction(), { messageId: null });
         assert.equal(onboardingInboxReads, 0);
         model.configured = true;
         assert.equal((await complete()).statusCode, 200);
@@ -756,7 +722,6 @@ test(
             ),
           'First-chat suggestions without an inbox',
         );
-        assert.equal(typeof (await introduction()).messageId, 'string');
         assert.deepEqual(await application.integrations.connectedApps(), []);
         assert.equal(onboardingInboxReads, 0);
         assert.equal(contexts.length, openedBefore);
@@ -922,6 +887,7 @@ test('memory notes keep their line breaks from every writer while other control 
         add('Bell\u0007', 'Cheers', 'bell'),
         add('Carriage\rreturn', 'Cheers', 'carriage'),
         add('Sign-off reused', 'Cheers,\nAlex', 'not-verbatim'),
+        add('Prefers Spanish replies', 'Speak to me in Spanish', 'idioma-español'),
       ],
       said,
       '2026-02-01T00:00:00.000Z',
@@ -930,9 +896,16 @@ test('memory notes keep their line breaks from every writer while other control 
   );
   assert.deepEqual(
     learned.applied.map(({ path }) => path),
-    ['preferences/email-signoff', 'preferences/formal-signoff'],
+    [
+      'preferences/email-signoff',
+      'preferences/formal-signoff',
+      'preferences/not-verbatim',
+      'preferences/idioma-espanol',
+    ],
   );
-  assert.deepEqual(learned.rejected, ['invalid', 'invalid', 'quote']);
+  assert.deepEqual(learned.rejected, ['invalid', 'invalid']);
+  const unquoted = (await memory.load()).entries.find((entry) => entry.slug === 'idioma-espanol');
+  assert.deepEqual([unquoted?.sources, unquoted?.quote], [[ids[1]], undefined]);
   const signoff = (await memory.load()).entries.find((entry) => entry.slug === 'email-signoff');
   assert.equal(signoff?.text, 'Email sign-off: "Cheers,\nSam"; formal: "Kind regards,\nSam"');
   assert.equal(signoff?.quote, 'Cheers,\nSam\n\nunless it is formal');
@@ -1026,22 +999,27 @@ test('memory notes keep their line breaks from every writer while other control 
   for (const [said, quoted, m] of [
     ['I\u2019m allergic to peanuts', "I'm allergic to cashews", [1]],
     ['I\u2019m allergic to peanuts', "I'm allergic to peanuts", [2]],
-    ['Use short reports.', 'Use', [1, 2]],
     ['Use short—clear reports.', 'Use short-clear reports.', [1]],
     ['Use short… reports.', 'Use short... reports.', [1]],
     ['Iʼm ready', "I'm ready", [1]],
-  ] as const)
-    assert.deepEqual(
-      applyOps(
-        emptyTree(),
-        [{ ...add('Synthetic quote preference', quoted), m }],
-        [{ id: ids[1], text: said }],
-        when,
-        'stated',
-      ).rejected,
-      ['quote'],
-      said,
-    );
+  ] as const) {
+    const uncited = !(m as readonly number[]).includes(1);
+    for (const origin of ['inferred', 'stated'] as const) {
+      const tree = emptyTree();
+      assert.deepEqual(
+        applyOps(
+          tree,
+          [{ ...add('Synthetic quote preference', quoted), m }],
+          [{ id: ids[1], text: said }],
+          when,
+          origin,
+        ).rejected,
+        uncited ? ['source'] : origin === 'inferred' ? ['quote'] : [],
+        `${origin}: ${said}`,
+      );
+      assert.equal(tree.entries[0]?.quote, undefined, said);
+    }
+  }
   assert.deepEqual(
     applyOps(
       emptyTree(),
@@ -1077,8 +1055,40 @@ test('memory notes keep their line breaks from every writer while other control 
       '2026-02-01T00:00:00.000Z',
       'stated',
     ).rejected;
-  assert.deepEqual(replacing(['preferences/missing-signoff']), ['missing']);
+  assert.deepEqual(replacing(['preferences/missing-signoff']), []);
   assert.deepEqual(replacing(['about/old-signoff'], ['about/old-signoff']), []);
+});
+
+test('a memory import matches notes across the batch and the saved notes', async () => {
+  const memory = createMemoryService({
+    pool: {} as pg.Pool,
+    ownerId: 'import-owner',
+    store: memoryObjectStore(),
+  });
+  await memory.edit((tree) => {
+    tree.entries.push({
+      area: 'about',
+      slug: 'jazz',
+      text: 'Likes jazz',
+      origin: 'inferred',
+      updated: '2026-01-01T00:00:00.000Z',
+      edited: '2026-01-01T00:00:00.000Z',
+      sources: [],
+    });
+  });
+  const result = await memory.importNotes({
+    notes: [
+      { area: 'about', text: 'likes  JAZZ!' },
+      { area: 'people', text: 'Likes jazz' },
+      { area: 'people', text: 'LIKES jazz.' },
+      { area: 'about', text: 'Lives in Zürich' },
+      { area: 'about', text: 'lives in zurich' },
+    ],
+  });
+  assert.deepEqual(result, { added: 2, existing: 3, skipped: 0, saved: true });
+  const entries = (await memory.load()).entries;
+  assert.equal(entries.find((entry) => entry.slug === 'jazz')?.origin, 'stated');
+  assert.equal(entries.length, 3);
 });
 
 test('repair archives expired, stale and duplicate entries, keeps distinct numbers and never deletes', () => {
@@ -1490,6 +1500,101 @@ test('an agent cannot overwrite a skill the owner edited', async () => {
 
   await skills.change('owner-flow', { body: 'Owner steps again.' });
   assert.equal(await body('owner-flow'), 'Owner steps again.');
+});
+
+test('learned skill overlays, version history rollback, and staleness demotion work cleanly', async () => {
+  const memory = createMemoryService({
+    pool: {
+      query: async () => ({ rows: [{ now: new Date().toISOString() }] }),
+    } as unknown as pg.Pool,
+    ownerId: 'overlay-owner',
+    store: memoryObjectStore(),
+  });
+  const curator: MemoryCurator = {
+    id: 'fixture',
+    configured: true,
+    curate: async (request) => {
+      const draft = (request.input as { draft: { description: string; body: string } }).draft;
+      return { skill: { description: draft.description, body: draft.body } };
+    },
+  };
+  const skills = createLearnedSkills({
+    memory,
+    curator,
+    builtIn: ['travel'],
+    redact: (text) => text,
+  });
+
+  await assert.rejects(
+    skills.learn(
+      {
+        action: 'save',
+        name: 'travel',
+        description: 'Use when booking flights.',
+        body: 'Prefer nonstop.',
+      },
+      randomUUID(),
+    ),
+    /built-in guide/,
+  );
+
+  await assert.rejects(
+    skills.learn(
+      {
+        action: 'save',
+        name: 'my-travel-prefs',
+        description: 'Use when booking flights.',
+        body: 'Prefer nonstop.',
+        overlayFor: 'missing-guide',
+      },
+      randomUUID(),
+    ),
+    /overlayFor must name a built-in guide/,
+  );
+
+  await skills.learn(
+    {
+      action: 'save',
+      name: 'my-travel-prefs',
+      description: 'Use when booking flights.',
+      body: 'Prefer nonstop flights.',
+      overlayFor: 'travel',
+    },
+    randomUUID(),
+  );
+  assert.deepEqual(await skills.overlayFor('travel'), [
+    {
+      name: 'my-travel-prefs',
+      description: 'Use when booking flights.',
+      body: 'Prefer nonstop flights.',
+      version: 1,
+    },
+  ]);
+
+  await skills.learn(
+    {
+      action: 'save',
+      name: 'my-travel-prefs',
+      description: 'Use when booking flights.',
+      body: 'Prefer nonstop Lufthansa flights.',
+      overlayFor: 'travel',
+    },
+    randomUUID(),
+  );
+  assert.equal((await skills.read('my-travel-prefs')).version, 2);
+
+  await skills.restore('my-travel-prefs', 1);
+  assert.equal((await skills.read('my-travel-prefs')).body, 'Prefer nonstop flights.');
+  assert.equal((await skills.read('my-travel-prefs')).version, 3);
+
+  await skills.recordOutcome('my-travel-prefs', false);
+  assert.equal((await skills.overlayFor('travel'))?.length, 1);
+  await skills.recordOutcome('my-travel-prefs', false);
+  assert.equal(await skills.overlayFor('travel'), undefined);
+  assert.deepEqual(await skills.index(), []);
+
+  await skills.recordOutcome('my-travel-prefs', true);
+  assert.equal((await skills.overlayFor('travel'))?.length, 1);
 });
 
 test(

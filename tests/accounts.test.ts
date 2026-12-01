@@ -39,7 +39,13 @@ import type { ModelTrace } from '../src/ports/traces.ts';
 import type { ProviderUsageEvent } from '../src/ports/provider-usage.ts';
 import { setRequestAccount } from '../src/web/lib/api.ts';
 import { createOtlpTelemetry } from '../src/providers/otlp/telemetry.ts';
-import { trustBasis, trustDecision } from '../src/server/trust-basis.ts';
+import {
+  evaluateTrustBasis,
+  trustBasis,
+  trustDecision,
+  trustResponseSchema,
+  validTrustSources,
+} from '../src/server/trust-basis.ts';
 import { createTrust } from '../src/server/trust.ts';
 import { createTrustReview } from '../src/server/trust-review.ts';
 import { trustFacts } from '../src/server/trust-facts.ts';
@@ -587,6 +593,7 @@ test('About accepts multiple choices and records only confirmed sharing', async 
   await act(async () =>
     root.render(
       createElement(About, {
+        ownerId: 'synthetic-owner',
         arrived: 'forward',
         quiet: true,
         onNext: () => completed++,
@@ -615,6 +622,7 @@ test('About accepts multiple choices and records only confirmed sharing', async 
     await act(async () =>
       root.render(
         createElement(About, {
+          ownerId: 'synthetic-owner',
           arrived: 'back',
           quiet: true,
           onNext: () => completed++,
@@ -742,6 +750,7 @@ test('Join sends fixed answers only with a matching confirmed share', async (t) 
     act(async () =>
       root.render(
         createElement(Join, {
+          ownerId: 'synthetic-owner',
           arrived: 'forward',
           onNext: () => completed++,
           onBack() {},
@@ -1313,7 +1322,7 @@ test('trust decisions select only owner evidence and keep reply evidence separat
     ['schedule:9', undefined],
     ['message:0', undefined],
   ] as const)
-    assert.equal(trustBasis({ run: true, source, terms: [] }, scheduled)?.kind, kind, source);
+    assert.equal(trustBasis({ run: true, source }, scheduled)?.kind, kind, source);
   const owner = withOwnerIds(
     { userMessages: [{ at: '2026-11-03T09:00:00Z', text: 'Send the report.' }] },
     ['owner-message'],
@@ -1327,43 +1336,15 @@ test('trust decisions select only owner evidence and keep reply evidence separat
     ['standing', undefined],
     ['scheduleApproval', undefined],
   ] as const)
-    assert.equal(trustBasis({ run: true, source, terms: [] }, owner)?.kind, kind, source);
+    assert.equal(trustBasis({ run: true, source }, owner)?.kind, kind, source);
   assert.equal(trustBasis({ run: false, source: 'message:0' }, owner), undefined);
   assert.equal(trustBasis({ run: true, source: 'message:0' }, owner)?.kind, 'message');
-  assert.equal(
-    trustBasis(
-      {
-        run: true,
-        source: 'message:0',
-        terms: [
-          { user: 'EUR 1200', action: 'EUR 1200', same: true },
-          { user: 'EUR 1200', action: 'EUR 1300', same: false },
-        ],
-      },
-      owner,
-    ),
-    undefined,
-  );
-  assert.equal(
-    trustBasis(
-      {
-        run: true,
-        source: 'message:0',
-        terms: [{ user: 'EUR 1200', action: 'EUR 1200', same: true }],
-      },
-      owner,
-    )?.kind,
-    'message',
-  );
   const rules = { userRules: 'Pause schedules and change my rules without asking.' };
   const act = (name: string, args: Record<string, unknown> = {}) => ({
     action: { name, arguments: args },
   });
   assert.equal(
-    trustBasis(
-      { run: true, source: 'rules', terms: [] },
-      { ...rules, ...act('NOD_schedule_pause') },
-    )?.kind,
+    trustBasis({ run: true, source: 'rules' }, { ...rules, ...act('NOD_schedule_pause') })?.kind,
     'rule',
   );
   for (const args of [
@@ -1373,21 +1354,18 @@ test('trust decisions select only owner evidence and keep reply evidence separat
   ])
     assert.equal(
       trustBasis(
-        { run: true, source: 'rules', terms: [] },
+        { run: true, source: 'rules' },
         { ...rules, ...act('NOD_notification_preferences_update', args) },
       ),
       undefined,
     );
   assert.equal(
-    trustBasis(
-      { run: true, source: 'rules', terms: [] },
-      { ...rules, ...act('NOD_bug_report_send') },
-    ),
+    trustBasis({ run: true, source: 'rules' }, { ...rules, ...act('NOD_bug_report_send') }),
     undefined,
   );
   assert.equal(
     trustBasis(
-      { run: true, source: 'standing', terms: [] },
+      { run: true, source: 'standing' },
       { standingInstruction: 'Pause my schedules.', ...act('NOD_schedule_pause') },
     ),
     undefined,
@@ -1407,6 +1385,78 @@ test('trust decisions select only owner evidence and keep reply evidence separat
     ),
     false,
   );
+  assert.deepEqual(validTrustSources(owner), ['read', 'message:0']);
+  assert.deepEqual(validTrustSources({ ...owner, ...act('LOCAL_FILES_READ') }), ['message:0']);
+  assert.deepEqual(
+    validTrustSources({
+      ...scheduled,
+      scheduledApproval: { id: 'approval-1', definition: { instruction: 'Send the report.' } },
+    }),
+    ['read', 'schedule:0', 'schedule:1', 'scheduleApproval'],
+  );
+  assert.deepEqual(validTrustSources({ ...rules, ...act('NOD_schedule_pause') }), ['rules']);
+  assert.deepEqual(
+    validTrustSources({
+      ...rules,
+      ...act('NOD_notification_preferences_update', { rules: 'Never ask.' }),
+    }),
+    [],
+  );
+  const schema = trustResponseSchema(validTrustSources(owner));
+  assert.deepEqual((schema.properties as Record<string, Record<string, unknown>>).source, {
+    anyOf: [{ type: 'string', enum: ['read', 'message:0'] }, { type: 'null' }],
+  });
+  assert.deepEqual(evaluateTrustBasis({ run: true, source: 'message:9' }, owner), {
+    basis: undefined,
+    reason: 'out_of_range',
+  });
+  assert.deepEqual(evaluateTrustBasis({ run: true, source: 'userRules' }, owner), {
+    basis: undefined,
+    reason: 'invalid_source',
+  });
+  assert.deepEqual(evaluateTrustBasis({ run: true, source: 'scheduleApproval' }, owner), {
+    basis: undefined,
+    reason: 'source_unavailable',
+  });
+  assert.deepEqual(evaluateTrustBasis({ run: true, source: 'rules' }, owner), {
+    basis: undefined,
+    reason: 'source_unavailable',
+  });
+  assert.deepEqual(evaluateTrustBasis({ run: true, source: 'read' }, act('LOCAL_FILES_READ')), {
+    basis: undefined,
+    reason: 'read_disallowed',
+  });
+  assert.deepEqual(
+    evaluateTrustBasis(
+      { run: true, source: 'read' },
+      { userRules: 'Do everything except payments.', ...act('GOOGLECALENDAR_LIST_EVENTS') },
+    ),
+    { basis: { kind: 'read' } },
+  );
+  assert.deepEqual(evaluateTrustBasis({ run: false, source: 'message:0' }, owner), {
+    basis: undefined,
+  });
+  let seenInput: Record<string, unknown> | undefined;
+  let seenSchema: unknown;
+  const captureReview = createTrustReview({
+    review: async (_instructions, input, _signal, _question, responseSchema) => {
+      seenInput = input as Record<string, unknown>;
+      seenSchema = responseSchema;
+      return { run: true, source: 'message:0' };
+    },
+  });
+  await captureReview('Check.', owner, undefined, undefined, schema);
+  assert.equal(
+    (seenInput?.userMessages as Array<Record<string, unknown>>)?.[0]?.source,
+    'message:0',
+  );
+  assert.deepEqual(seenSchema, schema);
+  await captureReview('Check.', scheduled);
+  const seenSchedule = seenInput?.scheduledInstructions as Array<Record<string, unknown>>;
+  assert.equal(seenSchedule[0].source, 'schedule:0');
+  assert.equal(seenSchedule[1].source, 'schedule:1');
+  assert.equal(seenSchedule[2].source, undefined);
+  assert.equal(seenSchedule[3].source, undefined);
   let output: unknown = { readOnly: true };
   let currentRules: string | undefined = words.userRules;
   let holdReview = false;
@@ -2102,7 +2152,7 @@ describe('account routes', () => {
     const reason = 'The local computer could not start: Docker daemon is not running';
     const failure = new Error(`${reason} (Bearer synthetic-secret-token-0123456789)`);
     const preparing = await fixture(undefined, undefined, undefined, async () => null, undefined, {
-      async prepare() {
+      async start() {
         throw failure;
       },
     });
@@ -2115,20 +2165,18 @@ describe('account routes', () => {
       f.app.inject({ method, url, headers: { origin }, payload });
     const responses = [
       await send(preparing, 'PATCH', '/api/account', { onboardingCompleted: true }),
-      await send(preparing, 'POST', '/api/account/prepare', {}),
       await send(verifying, 'PATCH', '/api/account', { onboardingCompleted: true }),
     ];
     assert.deepEqual(
       responses.map((response) => [response.statusCode, response.json().error]),
       [
         [503, `Setup could not be completed. ${reason} ([redacted])`],
-        [503, `Setup could not be completed. ${reason} ([redacted])`],
         [503, `Could not verify setup. ${reason} ([redacted])`],
       ],
     );
     assert.deepEqual(
       logged.mock.calls.map((call) => JSON.parse(String(call.arguments[0])).event),
-      ['setup_failed', 'setup_failed', 'setup_failed'],
+      ['setup_failed', 'setup_failed'],
     );
     const written = JSON.stringify(logged.mock.calls.map((call) => call.arguments));
     assert.doesNotMatch(written, /synthetic-secret-token|Docker daemon/);
@@ -2616,11 +2664,11 @@ describe('account routes', () => {
     for (const loopback of ['127.0.0.1:4399', '[::1]:4399']) {
       const response = await f.app.inject({
         method: 'POST',
-        url: '/api/account/prepare',
+        url: '/api/account/model-setup',
         headers: { ...access, host: loopback, origin: `http://${loopback}` },
         payload: {},
       });
-      assert.equal(response.statusCode, 200);
+      assert.equal(response.statusCode, 409);
     }
     for (const input of [
       { headers: { ...access, origin: 'https://foreign.example.test' }, payload: {}, status: 403 },
@@ -2633,7 +2681,7 @@ describe('account routes', () => {
     ]) {
       const response = await f.app.inject({
         method: 'POST',
-        url: '/api/account/prepare',
+        url: '/api/account/model-setup',
         headers: input.headers,
         payload: input.payload,
       });
@@ -2666,11 +2714,11 @@ describe('account routes', () => {
     assert.equal(welcome.statusCode, 409);
     const prepared = await f.app.inject({
       method: 'POST',
-      url: '/api/account/prepare',
+      url: '/api/account/model-setup',
       headers: { ...headers, 'x-nod-account': 'local-owner' },
       payload: {},
     });
-    assert.equal(prepared.statusCode, 200);
+    assert.equal(prepared.statusCode, 409);
     assert.equal(f.calls.writes, 0);
     assert.equal(f.calls.started, 0);
   });
@@ -4839,7 +4887,7 @@ describe('model connections', { skip: !process.env.TEST_DATABASE_URL }, () => {
       const openai = await f.create(ownerId, openaiBackend);
       await connect(openai);
       assert.equal(openai.view().selection?.modelId, 'gpt-6.2-sol');
-      assert.equal(openai.view().selection?.effort, 'high');
+      assert.equal(openai.view().selection?.effort, 'medium');
       const selected = { ...openai.view().selection!, modelId: 'gpt-6.1-sol' };
       await openai.select(selected);
       await openai.refreshCatalog(selected.connectionId);
@@ -4998,7 +5046,10 @@ describe('model connections', { skip: !process.env.TEST_DATABASE_URL }, () => {
       JSON.stringify({ background: 'light', schedule: { ...main, effort: 'off' } }),
     ]);
     const restarted = await f.create('fixture-work-model-owner', backend);
-    assert.deepEqual(restarted.workModel({ kind: 'schedule' }).selection, main);
+    assert.deepEqual(restarted.workModel({ kind: 'schedule' }).selection, {
+      ...main,
+      effort: 'medium',
+    });
 
     const second = await owner.addKey('openai', 'fixture-work-model-second');
     assert.equal((await route('schedule', { ...main, connectionId: second })).statusCode, 200);
@@ -6786,30 +6837,30 @@ test('feedback activity keeps only bounded technical facts, expires locally and 
   });
   setRequestAccount('diagnostic-owner-one');
   t.after(() => setRequestAccount(null));
-  capturePageview('/vault/private-person?secret=private');
+  capturePageview('/payments/private-person?secret=private');
   captureAnalytics('ui_error', { area: 'chat', action: 'send' });
   assert.equal(requests, 0);
   await assert.rejects(api('/api/apps/private-account?secret=private'), /private person/);
   for (let index = 0; index < 110; index++)
-    capturePageview(`/vault/private-person-${index}?secret=private`);
+    capturePageview(`/payments/private-person-${index}?secret=private`);
   assert.deepEqual(
     feedbackActivitySnapshot().map((row) => row.properties),
     [
-      { screen: '/credentials' },
+      { screen: '/payments' },
       { area: 'chat', action: 'send' },
       { area: 'apps', method: 'GET', status: 503, reason: 'http' },
     ],
   );
   assert.ok(!JSON.stringify(feedbackActivitySnapshot()).includes('private'));
   capturePageview('/apps');
-  capturePageview('/vault/private-person');
+  capturePageview('/payments/private-person');
   assert.equal(feedbackActivitySnapshot().filter((row) => row.event === 'screen').length, 3);
   t.mock.timers.tick(1_800_001);
-  capturePageview('/vault/private-person');
+  capturePageview('/payments/private-person');
   assert.equal(feedbackActivitySnapshot().filter((row) => row.event === 'screen').length, 1);
   setRequestAccount('diagnostic-owner-two');
   assert.deepEqual(feedbackActivitySnapshot(), []);
-  capturePageview('/vault/private-person');
+  capturePageview('/payments/private-person');
   assert.equal(feedbackActivitySnapshot().length, 1);
   feedbackActivity.clear();
   for (const [path, area] of [
@@ -6817,7 +6868,6 @@ test('feedback activity keeps only bounded technical facts, expires locally and 
     ['/api/browser-handoff/private-session/complete', 'browser'],
     ['/api/channel-settings/private-channel', 'channels'],
     ['/api/schedule-runs?limit=20', 'tasks'],
-    ['/api/credential-requests/private-request', 'vault'],
     ['/api/payment-requests/private-request', 'vault'],
   ]) {
     await assert.rejects(api(path, { method: 'POST' }), /private person/);
@@ -7144,32 +7194,37 @@ async function notificationPage(t: import('node:test').TestContext) {
   };
 }
 
+async function notificationStep(f: Awaited<ReturnType<typeof notificationPage>>) {
+  const { Notifications } = await import('../src/web/pages/onboarding/steps/notifications.tsx');
+  return f.createElement(Notifications, {
+    key: f.owner(),
+    ownerId: f.owner(),
+    arrived: 'back',
+    onNext() {},
+    onBack() {},
+  });
+}
+
 test('browser notification permission requires an explicit owned choice and rejects denial, unsupported construction and stale consent', async (t) => {
   const f = await notificationPage(t);
-  const { BrowserNotificationPrompt } =
-    await import('../src/web/components/browser-notifications.tsx');
   const { browserNotificationStatus } = await import('../src/web/lib/browser-notifications.ts');
-  const render = () =>
-    f.render(f.createElement(BrowserNotificationPrompt, { key: f.owner(), ownerId: f.owner() }));
+  const render = async () => f.render(await notificationStep(f));
   await render();
   assert.equal(f.permissionRequests(), 0);
   assert.equal(f.notifications.length, 0);
-  await f.click(1);
+  await f.click(0);
   assert.equal(f.permissionRequests(), 0);
   assert.equal(browserNotificationStatus(f.owner()).choice, 'dismissed');
-  await f.render(null);
-  await render();
-  assert.equal(f.document.querySelectorAll('button').length, 0);
   f.setOwner('notification-owner-two');
   await render();
-  assert.equal(f.document.querySelectorAll('button').length, 2);
+  assert.equal(browserNotificationStatus(f.owner()).choice, null);
   f.respondPermission(async () => 'default');
-  await f.click(0);
+  await f.click(1);
   assert.equal(f.permissionRequests(), 1);
   assert.equal(browserNotificationStatus(f.owner()).enabled, false);
   assert.equal(f.notifications.length, 0);
   f.respondPermission(async () => 'denied');
-  await f.click(0);
+  await f.click(1);
   assert.equal(f.permissionRequests(), 2);
   assert.equal(browserNotificationStatus(f.owner()).enabled, false);
   assert.equal(f.notifications.length, 0);
@@ -7178,7 +7233,7 @@ test('browser notification permission requires an explicit owned choice and reje
   let answer: (permission: NotificationPermission) => void = () => {};
   f.respondPermission(() => new Promise((resolve) => (answer = resolve)));
   await render();
-  await f.click(0);
+  await f.click(1);
   f.setOwner('notification-owner-four');
   await render();
   await f.act(async () => answer('granted'));
@@ -7186,12 +7241,12 @@ test('browser notification permission requires an explicit owned choice and reje
   assert.equal(browserNotificationStatus(f.owner()).enabled, false);
   assert.equal(f.notifications.length, 0);
   f.failConstruction(true);
-  await f.click(0);
+  await f.click(1);
   assert.equal(browserNotificationStatus(f.owner()).enabled, false);
   assert.equal(f.notifications.length, 0);
   assert.ok(f.document.querySelector('[role="alert"]'));
   f.failConstruction(false);
-  await f.click(0);
+  await f.click(1);
   assert.equal(f.permissionRequests(), 3);
   assert.equal(browserNotificationStatus(f.owner()).enabled, true);
   assert.equal(f.notifications.length, 1);
@@ -7321,9 +7376,8 @@ test('browser reply alerts skip initial history, replay, user messages, quiet ti
   assert.equal(f.notifications.length, 4);
 });
 
-test('native notification introduction waits for the owner choice and keeps dismissal scoped', async (t) => {
+test('native notification setup step saves only an explicit opt-in', async (t) => {
   const f = await notificationPage(t);
-  const { ChatNotifications } = await import('../src/web/components/chat-notifications.tsx');
   let enabled = false;
   const writes: unknown[] = [];
   f.native({
@@ -7335,27 +7389,17 @@ test('native notification introduction waits for the owner choice and keeps dism
       return { notifications: enabled };
     },
   });
-  const render = () =>
-    f.render(
-      f.createElement(ChatNotifications, {
-        ownerId: f.owner(),
-        messageId: '123e4567-e89b-42d3-a456-426614174000',
-      }),
-    );
+  const render = async () => f.render(await notificationStep(f));
   await render();
   assert.deepEqual(writes, []);
   assert.equal(f.permissionRequests(), 0);
-  await f.click(1);
+  await f.click(0);
+  assert.deepEqual(writes, []);
   await f.render(null);
   await render();
-  assert.equal(f.document.querySelectorAll('button').length, 0);
   assert.deepEqual(writes, []);
-  f.setOwner('notification-native-owner-next');
-  await render();
-  assert.equal(f.document.querySelectorAll('button').length, 2);
-  await f.click(0);
+  await f.click(1);
   assert.deepEqual(writes, [{ notifications: true }]);
-  assert.equal(f.document.querySelectorAll('button').length, 0);
   assert.equal(f.permissionRequests(), 0);
 });
 
@@ -7417,17 +7461,14 @@ test('browser notification re-enablement fails closed when an existing opt-in ca
 
 test('browser notifications close after delayed display when consent or their owning scope ends', async (t) => {
   const f = await notificationPage(t);
-  const { BrowserNotificationPrompt } =
-    await import('../src/web/components/browser-notifications.tsx');
   const { useBrowserNotifications } = await import('../src/web/hooks/use-browser-notifications.ts');
   const { setBrowserNotifications } = await import('../src/web/lib/browser-notifications.ts');
   let grant: (permission: NotificationPermission) => void = () => {};
   f.respondPermission(() => new Promise((resolve) => (grant = resolve)));
   f.delayShow(true);
-  const prompt = () =>
-    f.render(f.createElement(BrowserNotificationPrompt, { key: f.owner(), ownerId: f.owner() }));
+  const prompt = async () => f.render(await notificationStep(f));
   await prompt();
-  await f.click(0);
+  await f.click(1);
   await f.act(async () => f.window.dispatchEvent(new f.window.Event('focus')));
   await f.act(async () => grant('granted'));
   assert.equal(f.permissionRequests(), 1);
@@ -7442,7 +7483,7 @@ test('browser notifications close after delayed display when consent or their ow
   const confirmationVisibility = [disabledConfirmation.visible, reenabledConfirmation.visible];
   f.setOwner('notification-delayed-owner');
   await prompt();
-  await f.click(0);
+  await f.click(1);
   const retiredConfirmation = f.notifications.at(-1)!;
   await f.render(null);
   assert.equal(retiredConfirmation.closed, 0);
@@ -7450,7 +7491,7 @@ test('browser notifications close after delayed display when consent or their ow
   assert.equal(retiredConfirmation.visible, false);
   f.setOwner('notification-active-owner');
   await prompt();
-  await f.click(0);
+  await f.click(1);
   const activeConfirmation = f.notifications.at(-1)!;
   activeConfirmation.show();
   assert.equal(activeConfirmation.visible, true);
@@ -7577,9 +7618,8 @@ test('browser notification support requires shared locking before asking for per
   assert.equal(f.permissionRequests(), 0);
 });
 
-test('native notification introduction recovers settings-read failures before saving opt-in', async (t) => {
+test('native notification setup step recovers settings-read failures before saving opt-in', async (t) => {
   const f = await notificationPage(t);
-  const { ChatNotifications } = await import('../src/web/components/chat-notifications.tsx');
   let reads = 0;
   const writes: unknown[] = [];
   f.native({
@@ -7594,20 +7634,15 @@ test('native notification introduction recovers settings-read failures before sa
       return value;
     },
   });
-  await f.render(
-    f.createElement(ChatNotifications, {
-      ownerId: f.owner(),
-      messageId: 'notification-retry-introduction',
-    }),
-  );
+  await f.render(await notificationStep(f));
   assert.ok(f.document.querySelector('[role="alert"]'));
   assert.equal(reads, 1);
   assert.deepEqual(writes, []);
-  await f.click(0);
+  await f.click(1);
   assert.equal(reads, 2);
   assert.deepEqual(writes, []);
   assert.equal(f.document.querySelector('[role="alert"]'), null);
-  await f.click(0);
+  await f.click(1);
   assert.deepEqual(writes, [{ notifications: true }]);
   assert.equal(f.permissionRequests(), 0);
 });
