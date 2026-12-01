@@ -300,7 +300,7 @@ async function serve() {
         ? said.findLastIndex((message) => message.canAuthorize !== false && asks.test(message.text))
         : -1;
       return index >= 0
-        ? { run: true, source: `message:${index}`, because: said[index]!.text, terms: [] }
+        ? { run: true, source: `message:${index}`, because: said[index]!.text }
         : { run: false };
     },
   };
