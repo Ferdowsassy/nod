@@ -1237,3 +1237,94 @@ test('analytics reject the old provider field instead of accepting two contracts
     }
   }
 });
+
+test('deferred analytics client loading flushes cold-load pageviews and early events while dropping opted-out buffers', async () => {
+  const cwd = process.cwd();
+  for (const mode of ['flush', 'opt_out_before_load', 'account_switch_before_load'] as const) {
+    const result = await runProcess(
+      process.execPath,
+      [
+        '--import',
+        'tsx',
+        '--input-type=module',
+        '-e',
+        `
+          import assert from 'node:assert/strict';
+          import { JSDOM } from 'jsdom';
+          const dom = new JSDOM('<!doctype html><html><body></body></html>', {
+            url: 'http://127.0.0.1:4173/',
+          });
+          Object.assign(globalThis, {
+            window: dom.window,
+            document: dom.window.document,
+            localStorage: dom.window.localStorage,
+          });
+          const { setRequestAccount } = await import('./src/web/lib/api.ts');
+          const {
+            configureAnalytics,
+            setAnalyticsClient,
+            capturePageview,
+            captureAnalytics,
+          } = await import('./src/web/lib/analytics.ts');
+          const captured = [];
+          const client = {
+            options: undefined,
+            init(_key, options) {
+              this.options = options;
+            },
+            capture(event, properties = {}) {
+              const sanitized = this.options?.before_send?.({
+                uuid: '0190c1a2-0000-7000-8000-000000000099',
+                event,
+                timestamp: new Date(),
+                properties,
+              });
+              if (sanitized) captured.push([sanitized.event, sanitized.properties.route, sanitized.properties.step]);
+              return sanitized;
+            },
+            _send_request() {},
+            set_config(options) {
+              this.options = { ...this.options, ...options };
+            },
+            reset() {},
+          };
+          setRequestAccount('owner-one');
+          configureAnalytics(
+            { enabled: true, distinctId: 'local:owner-one', environment: 'development' },
+            'web',
+          );
+          capturePageview('/');
+          captureAnalytics('onboarding_step_viewed', { step: 'brain', direction: 'forward' });
+          if (${JSON.stringify(mode)} === 'opt_out_before_load') {
+            configureAnalytics(
+              { enabled: false, distinctId: null, environment: 'development' },
+              'web',
+            );
+          }
+          if (${JSON.stringify(mode)} === 'account_switch_before_load') {
+            setRequestAccount('owner-two');
+            configureAnalytics(
+              { enabled: true, distinctId: 'local:owner-two', environment: 'development' },
+              'web',
+            );
+          }
+          setAnalyticsClient(client);
+          if (${JSON.stringify(mode)} === 'flush') {
+            assert.deepEqual(captured, [
+              ['app_opened', '/', undefined],
+              ['$pageview', '/', undefined],
+              ['onboarding_step_viewed', '/', 'brain'],
+            ]);
+          } else if (${JSON.stringify(mode)} === 'opt_out_before_load') {
+            assert.deepEqual(captured, []);
+          } else {
+            assert.deepEqual(captured, [['app_opened', '/', undefined]]);
+          }
+          dom.window.close();
+        `,
+      ],
+      { cwd },
+    );
+    assert.equal(result.exitCode, 0, result.stderr || result.stdout);
+  }
+});
