@@ -16082,3 +16082,199 @@ test(
     }
   },
 );
+
+test(
+  'wave2 thread invariants: workspace reads outside turn locks, proactive rollback on cancel, and stranded queued-turn recovery',
+  { skip: !process.env.TEST_DATABASE_URL, timeout: 25_000 },
+  async (t) => {
+    const suffix = randomUUID().replaceAll('-', '').slice(0, 16);
+    const schema = `test_wave2_turn_${suffix}`;
+    const bossSchema = `test_wave2_boss_${suffix}`;
+    const root = await mkdtemp(join(tmpdir(), 'wave2-thread-'));
+    const admin = new pg.Pool({ connectionString: process.env.TEST_DATABASE_URL });
+    await admin.query(`CREATE SCHEMA ${schema}`);
+    const prevEnv = {
+      DATABASE_URL: process.env.DATABASE_URL,
+      PGBOSS_SCHEMA: process.env.PGBOSS_SCHEMA,
+      NOD_DATA_ROOT: process.env.NOD_DATA_ROOT,
+    };
+    const url = new URL(process.env.TEST_DATABASE_URL!);
+    url.searchParams.set('options', `-c search_path=${schema}`);
+    process.env.DATABASE_URL = url.href;
+    process.env.PGBOSS_SCHEMA = bossSchema;
+    process.env.NOD_DATA_ROOT = root;
+    const db = await import('../src/server/db.ts');
+    const { transaction } = await import('../src/server/transaction.ts');
+    const thread = await import('../src/server/thread.ts');
+    const { createArtifactService } = await import('../src/server/artifacts.ts');
+    const { createProactivity } = await import('../src/server/proactivity.ts');
+    const { createTriage } = await import('../src/server/triage.ts');
+    const artifacts = createArtifactService({
+      database: db.pool,
+      localRoot: root,
+      ownerId: 'local-development',
+    });
+    const rowUnlockedChecks: boolean[] = [];
+    let ranStranded = false;
+    let holdObserver = false;
+    try {
+      await db.initializeDatabase();
+      await thread.initializeThreads();
+      await thread.startThreadWorkers({
+        artifacts,
+        readArtifact: async (_threadId, path) => {
+          const checkClient = await admin.connect();
+          try {
+            await checkClient.query(`SET search_path TO ${schema}`);
+            await checkClient.query('BEGIN');
+            const unlocked = await checkClient
+              .query("SELECT id FROM turns WHERE status='running' FOR NO KEY UPDATE NOWAIT")
+              .then(
+                (r) => r.rowCount! > 0,
+                () => false,
+              );
+            rowUnlockedChecks.push(unlocked);
+            await checkClient.query('ROLLBACK');
+          } finally {
+            checkClient.release();
+          }
+          return Buffer.from(`synthetic-bytes:${path}`);
+        },
+        speech: {
+          id: 'fixture',
+          configured: false,
+          voices: () => [],
+          defaultVoice: () => 'none',
+          speechInputFormat: () => 'wav',
+          synthesize: async () => ({
+            bytes: new Uint8Array(),
+            mimeType: 'audio/wav',
+            fileName: 'a.wav',
+          }),
+          transcribe: async () => '',
+        },
+        runTurn: async (ctx) => {
+          if (holdObserver && ctx.prompt.startsWith('Assess the due sources')) {
+            await new Promise<void>((resolve) =>
+              ctx.signal.addEventListener('abort', () => resolve(), { once: true }),
+            );
+            return { status: 'succeeded' };
+          }
+          if (ctx.prompt === 'Publish workspace report') {
+            await ctx.publish('report.txt', 'report.txt');
+            await ctx.reply('Here is [summary](/workspace/' + ctx.threadId + '/inline.txt).');
+            return { status: 'succeeded' };
+          }
+          if (ctx.prompt === 'Stranded queued turn') {
+            ranStranded = true;
+            await ctx.reply('Recovered.');
+            return { status: 'succeeded' };
+          }
+          return { status: 'succeeded' };
+        },
+      });
+
+      await t.test(
+        'workspace file publication reads container bytes outside turn row locks',
+        async () => {
+          await thread.submitUserMessage('Publish workspace report');
+          for (let i = 0; i < 150; i++) {
+            const done = await db.pool.query(
+              "SELECT status FROM turns WHERE prompt='Publish workspace report'",
+            );
+            if (done.rows[0]?.status === 'succeeded') break;
+            await delay(20);
+          }
+          assert.deepEqual(rowUnlockedChecks, [true, true]);
+        },
+      );
+
+      await t.test(
+        'proactive source claims roll back when an observer turn is cancelled or fails',
+        async () => {
+          holdObserver = true;
+          const sourceId = 'connections:synthetic-mail';
+          await db.pool.query(
+            "INSERT INTO preferences(owner_id,proactive_paused,quiet_hours_enabled) VALUES('local-development',false,false) ON CONFLICT(owner_id) DO UPDATE SET proactive_paused=false,quiet_hours_enabled=false",
+          );
+          const engine = createProactivity({
+            pool: db.pool,
+            ownerId: 'local-development',
+            sources: async () => [
+              {
+                id: sourceId,
+                label: 'Synthetic Mail',
+                kind: 'email',
+                revision: 'r1',
+                readable: true,
+                changeToken: 'rev-1',
+              },
+            ],
+            read: async () => ({
+              checkedAt: new Date().toISOString(),
+              records: [
+                { id: 'msg-1', version: 'v1', available: true, data: { subject: 'Synthetic' } },
+              ],
+            }),
+          });
+          await engine.initialize();
+          await transaction(
+            (client) => engine.signal(sourceId, client, 'Synthetic urgent mail'),
+            db.pool,
+          );
+          const firstTurn = await engine.due();
+          assert.ok(firstTurn);
+          await thread.stopThread();
+          const recoveredBeforeScan = await engine.due();
+          assert.ok(recoveredBeforeScan && recoveredBeforeScan !== firstTurn);
+
+          const active = await thread.activeThread(db.pool);
+          await engine.read(
+            { turnId: recoveredBeforeScan, threadId: active.id },
+            { sourceId },
+            new AbortController().signal,
+          );
+          await thread.stopThread();
+          const recoveredAfterScan = await engine.due();
+          assert.ok(recoveredAfterScan && recoveredAfterScan !== recoveredBeforeScan);
+          await thread.stopThread();
+          holdObserver = false;
+        },
+      );
+
+      await t.test(
+        'heartbeat sweep recovers stranded queued turns with no active drain job',
+        async () => {
+          await delay(100);
+          await admin.query(`DELETE FROM ${bossSchema}.job WHERE name='thread-drain'`);
+          const active = await thread.activeThread(db.pool);
+          const strandedId = randomUUID();
+          await db.pool.query(
+            "INSERT INTO turns(id,owner_id,thread_id,session_id,source,prompt,status) VALUES($1,'local-development',$2,$2,'user','Stranded queued turn','queued')",
+            [strandedId, active.id],
+          );
+          const triage = createTriage({
+            signal: async () => {},
+            due: async () => undefined,
+            sweep: () =>
+              (thread as { reconcileQueuedTurns?: () => Promise<void> }).reconcileQueuedTurns?.() ??
+              Promise.resolve(),
+          });
+          await triage.heartbeat();
+          for (let i = 0; i < 40 && !ranStranded; i++) await delay(20);
+          assert.equal(ranStranded, true);
+        },
+      );
+    } finally {
+      await thread.stopThreadWorkers().catch(() => {});
+      await db.pool.end().catch(() => {});
+      for (const [k, v] of Object.entries(prevEnv))
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      await rm(root, { recursive: true, force: true }).catch(() => {});
+      await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`).catch(() => {});
+      await admin.query(`DROP SCHEMA IF EXISTS ${bossSchema} CASCADE`).catch(() => {});
+      await admin.end();
+    }
+  },
+);

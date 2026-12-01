@@ -3843,3 +3843,202 @@ test('a pause in the engine resets how long it has been awake', async (t) => {
   pass(6);
   assert.equal(awakeMs(), 30_000);
 });
+test(
+  'transactional schedule, task and memory writes complete on a single-connection pool without re-entrant checkouts',
+  { skip: !process.env.TEST_DATABASE_URL, timeout: 15_000 },
+  async (t) => {
+    const suffix = randomUUID().replaceAll('-', '').slice(0, 16);
+    const schema = `test_single_pool_${suffix}`;
+    const bossSchema = `test_single_boss_${suffix}`;
+    const admin = new pg.Pool({ connectionString: process.env.TEST_DATABASE_URL });
+    await admin.query(`CREATE SCHEMA ${schema}`);
+    const url = new URL(process.env.TEST_DATABASE_URL!);
+    url.searchParams.set('options', `-c search_path=${schema}`);
+    const db = await import('../src/server/db.ts');
+    const { transaction } = await import('../src/server/transaction.ts');
+    const { createPersonalService } = await import('../src/server/personal.ts');
+    const { createTasks } = await import('../src/server/tasks.ts');
+    const { createPostgresObjectStore } = await import('../src/server/object-storage.ts');
+    const { createMemoryService } = await import('../src/server/memory.ts');
+    const { createLedger } = await import('../src/server/ledger.ts');
+    const { PgBoss } = await import('pg-boss');
+    const boss = new PgBoss({ connectionString: url.href, schema: bossSchema, max: 2 });
+    const singlePool = db.createPool({
+      connectionString: url.href,
+      max: 1,
+      connectionTimeoutMillis: 300,
+    });
+    t.after(async () => {
+      await boss.stop({ graceful: false }).catch(() => {});
+      await singlePool.end().catch(() => {});
+      await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`).catch(() => {});
+      await admin.query(`DROP SCHEMA IF EXISTS ${bossSchema} CASCADE`).catch(() => {});
+      await admin.end();
+    });
+    await boss.start();
+    const ownerId = 'single-pool-owner';
+    await admin.query(`
+      SET search_path TO ${schema};
+      CREATE TABLE nod_locks (key text PRIMARY KEY);
+      CREATE TABLE threads (
+        id uuid PRIMARY KEY, owner_id text NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+        archived_at timestamptz, chat_cleared_at timestamptz, observer_session_id uuid
+      );
+      CREATE TABLE turns (
+        id uuid PRIMARY KEY, owner_id text NOT NULL, thread_id uuid NOT NULL REFERENCES threads(id),
+        session_id uuid NOT NULL, parent_turn_id uuid REFERENCES turns(id), message_id uuid,
+        task_id uuid, task_revision integer, source text NOT NULL, source_id text,
+        channel text NOT NULL DEFAULT 'web', prompt text NOT NULL DEFAULT '',
+        status text NOT NULL, waiting_reason text, error text, proactive boolean NOT NULL DEFAULT false,
+        automatic boolean NOT NULL DEFAULT false, start_after timestamptz, outside_action_at timestamptz,
+        created_at timestamptz NOT NULL DEFAULT now(), started_at timestamptz, finished_at timestamptz
+      );
+      CREATE TABLE messages (
+        id uuid PRIMARY KEY, owner_id text NOT NULL, thread_id uuid NOT NULL REFERENCES threads(id),
+        turn_id uuid REFERENCES turns(id), reply_to_message_id uuid REFERENCES messages(id),
+        role text NOT NULL, text text NOT NULL DEFAULT '', display_text text,
+        attachments jsonb NOT NULL DEFAULT '[]', input_attachments jsonb NOT NULL DEFAULT '[]',
+        presentation jsonb, suggestions jsonb, answer_choices jsonb, question_answer jsonb,
+        approval_answer boolean, audio_caption text, stream_id text, hidden_at timestamptz,
+        created_at timestamptz NOT NULL DEFAULT now()
+      );
+      CREATE TABLE preferences (
+        owner_id text PRIMARY KEY, notification_rule text NOT NULL DEFAULT '',
+        rules text NOT NULL DEFAULT '', time_zone text, locale text,
+        hour_cycle text NOT NULL DEFAULT 'auto', quiet_hours_enabled boolean NOT NULL DEFAULT false,
+        quiet_start text NOT NULL DEFAULT '22:00', quiet_end text NOT NULL DEFAULT '08:00',
+        speech_voice text, speech_reply text NOT NULL DEFAULT 'auto',
+        proactive_paused boolean NOT NULL DEFAULT false, local_files_enabled boolean NOT NULL DEFAULT false
+      );
+    `);
+    const store = createPostgresObjectStore({ database: singlePool, ownerId });
+    await store.initialize();
+    const memory = createMemoryService({ pool: singlePool, ownerId, store });
+    const ledger = createLedger({ pool: singlePool, ownerId });
+    await ledger.initialize();
+    const tasks = createTasks({
+      pool: singlePool,
+      ownerId,
+      enqueueTurn: async (_prompt, opts) => {
+        const id = randomUUID();
+        await opts!
+          .client!.query(
+            "INSERT INTO turns(id,owner_id,thread_id,session_id,source,status,background) SELECT $1,$2,$3,$4,'task','queued',true",
+            [id, ownerId, threadId, opts!.sessionId ?? threadId],
+          )
+          .catch(async () => {
+            await opts!.client!.query(
+              "INSERT INTO turns(id,owner_id,thread_id,session_id,source,status) VALUES($1,$2,$3,$4,'task','queued')",
+              [id, ownerId, threadId, opts!.sessionId ?? threadId],
+            );
+          });
+        return id;
+      },
+    });
+    await tasks.initialize();
+    const personal = createPersonalService({
+      pool: singlePool,
+      ownerId,
+      scheduler: boss,
+      memory,
+      sessionCosts: ledger.sessionCosts,
+      sessionUsage: ledger.sessionUsage,
+      recentTurnUsage: ledger.recentTurnUsage,
+      workPricing: () => ({
+        modelId: 'synthetic-model',
+        plan: false,
+        pricing: {
+          inputPerMillion: 1,
+          outputPerMillion: 2,
+          cacheReadPerMillion: 0.1,
+          cacheWritePerMillion: 1,
+        },
+      }),
+      enqueueTurn: async () => randomUUID(),
+      refresh() {},
+      validateModel: (choice) => choice,
+    });
+    await personal.initialize();
+    const threadId = randomUUID();
+    const turnId = randomUUID();
+    const msgId = randomUUID();
+    const proactiveTurnId = randomUUID();
+    await singlePool.query('INSERT INTO threads(id,owner_id) VALUES($1,$2)', [threadId, ownerId]);
+    await singlePool.query(
+      "INSERT INTO turns(id,owner_id,thread_id,session_id,message_id,source,prompt,status) VALUES($1,$2,$3,$3,$4,'user','Create synthetic Monday schedule and pause memory','running')",
+      [turnId, ownerId, threadId, msgId],
+    );
+    await singlePool.query(
+      "INSERT INTO messages(id,owner_id,thread_id,turn_id,role,text) VALUES($1,$2,$3,$4,'user','Create synthetic Monday schedule and pause memory')",
+      [msgId, ownerId, threadId, turnId],
+    );
+    await singlePool.query(
+      "INSERT INTO turns(id,owner_id,thread_id,session_id,source,prompt,status,proactive) VALUES($1,$2,$3,$1,'event','Assess due sources','running',true)",
+      [proactiveTurnId, ownerId, threadId],
+    );
+
+    const created = (await transaction(
+      (client) =>
+        personal.manage(
+          'schedule_create',
+          {
+            title: 'Synthetic Monday check',
+            prompt: 'Check synthetic Monday inbox.',
+            kind: 'recurring',
+            cron: '0 9 * * 1',
+            timeZone: 'UTC',
+          },
+          undefined,
+          { client },
+        ),
+      singlePool,
+    )) as Schedule;
+    assert.equal(created.title, 'Synthetic Monday check');
+
+    const updated = (await transaction(
+      (client) =>
+        personal.manage(
+          'schedule_update',
+          { id: created.id, title: 'Synthetic Tuesday check' },
+          undefined,
+          { client },
+        ),
+      singlePool,
+    )) as Schedule;
+    assert.equal(updated.title, 'Synthetic Tuesday check');
+
+    await transaction(
+      (client) =>
+        personal.manage(
+          'memory_control',
+          { enabled: false },
+          { sourceMessageId: msgId, turnId },
+          { client },
+        ),
+      singlePool,
+    );
+    assert.equal(await memory.enabled(), false);
+
+    const startedTask = await tasks.execute(
+      { turnId: proactiveTurnId, threadId },
+      {
+        action: 'start',
+        key: 'synthetic-matter-1',
+        title: 'Prepare synthetic follow-up',
+        doneWhen: 'Prepared',
+        brief: 'Check synthetic invoice.',
+        now: 'Reading invoice',
+      },
+      new AbortController().signal,
+    );
+    assert.ok(startedTask);
+
+    await assert.rejects(
+      transaction(async () => {
+        await singlePool.query('SELECT 1');
+      }, singlePool),
+      /active transaction/i,
+    );
+  },
+);
