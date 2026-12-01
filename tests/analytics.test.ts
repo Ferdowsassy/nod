@@ -390,7 +390,11 @@ test('the synchronous web entry bundle stays within 350 KB gzipped and splits at
   const { gzipSync } = await import('node:zlib');
   const { build: viteBuild } = await import('vite');
   const built = await viteBuild({ logLevel: 'silent', build: { write: false } });
-  const outputs = Array.isArray(built) ? built.flatMap((entry) => entry.output) : built.output;
+  const outputs = Array.isArray(built)
+    ? built.flatMap((item) => item.output)
+    : 'output' in built
+      ? built.output
+      : [];
   const entry = outputs.find((item) => item.type === 'chunk' && item.isEntry);
   assert.ok(entry && entry.type === 'chunk');
   const gzipBytes = gzipSync(Buffer.from(entry.code)).length;
