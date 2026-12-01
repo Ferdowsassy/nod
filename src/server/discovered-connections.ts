@@ -85,6 +85,14 @@ const gatewayPathId = '6b1f7c2e-4d3a-4f8e-9c51-2a7e0d9b8f13';
 const gatewayServerName =
   'n8n Gateway: image and video generation, web scraping and search, PDF tools';
 
+const gatewayUsageSchema = z.object({
+  balanceUsd: z.number().nullable(),
+  dailyLimitUsd: z.number().nullable(),
+  spentTodayUsd: z.number(),
+  remainingTodayUsd: z.number().nullable(),
+  resetsAt: z.string(),
+});
+export type GatewayUsage = z.infer<typeof gatewayUsageSchema>;
 const gatewayAccessSchema = z.discriminatedUnion('available', [
   z.object({
     available: z.literal(true),
@@ -1248,6 +1256,35 @@ export async function createDiscoveredConnections(
     if (!row) throw error('This n8n account is unavailable. Connect it again in Apps.', 404);
     return await gatewayAccessFor(row, signal);
   }
+  async function gatewayUsage(connectionId: string, signal?: AbortSignal): Promise<GatewayUsage> {
+    const row = (
+      await pool.query<AccountRow>(
+        "SELECT * FROM discovered_connections WHERE owner_id=$1 AND id=$2 AND service='n8n' AND NOT reconnect_required",
+        [owner, z.uuid().parse(connectionId)],
+      )
+    ).rows[0];
+    if (!row) throw error('This n8n account is unavailable. Connect it again in Apps.', 404);
+    const access = await gatewayAccessFor(row, signal);
+    const url = new URL('/v1/gateway/external-client/usage', access.gatewayUrl).href;
+    const local = await options.transport.validateEndpoint(url).then(
+      () => false,
+      () => Boolean(options.local),
+    );
+    const transport = local
+      ? via({ id: gatewayPathId, kind: 'mcp', endpoint: url, auth: 'bearer', local: true })
+          .transport
+      : options.transport;
+    const response = await transport
+      .http(url, { Authorization: `Bearer ${access.token}` }, 'GET', undefined, signal)
+      .catch((cause: unknown) => {
+        const reason = redactSecretText(String(Object(cause).message ?? cause)).slice(0, 500);
+        throw error(`The n8n Gateway did not return the Gateway credits balance: ${reason}`, 502);
+      });
+    const parsed = gatewayUsageSchema.safeParse('body' in response ? response.body : undefined);
+    if (!parsed.success)
+      throw error('The n8n Gateway returned a Gateway credits balance Nod cannot read.', 502);
+    return parsed.data;
+  }
   async function gatewayPath(
     row: AccountRow,
     signal?: AbortSignal,
@@ -2029,6 +2066,9 @@ export async function createDiscoveredConnections(
         ),
       });
     });
+    app.get<{ Params: { id: string } }>('/api/apps/n8n/:id/gateway-usage', async (request, reply) =>
+      reply.header('Cache-Control', 'no-store').send(await gatewayUsage(request.params.id)),
+    );
     app.post<{ Params: { id: string } }>(
       '/api/apps/discovery/:id/instance',
       async (request, reply) =>
@@ -2067,6 +2107,7 @@ export async function createDiscoveredConnections(
     search,
     servers,
     gatewayAccess,
+    gatewayUsage,
     validate: async (action: string, args: Record<string, unknown>, client?: PoolClient) => {
       await selected(action, args, client);
     },

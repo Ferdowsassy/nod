@@ -257,3 +257,15 @@
 .app-manage-gateway a:hover {
   text-decoration-color: currentColor;
 }
+
+.app-account-gateway {
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-account-gateway[data-attention] {
+  color: var(--destructive);
+}

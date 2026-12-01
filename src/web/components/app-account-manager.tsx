@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
 import type { Connection } from '../../shared/contracts';
-import { errorMessage } from '../lib/api';
+import { api, errorMessage } from '../lib/api';
 import { connectionIdentity, connectionIssue } from '../lib/secondary-pages';
 import {
   ArrowUpRight,
@@ -220,6 +220,9 @@ export function AppAccountManager({
                       )}
                       {issue ?? 'Connected'}
                     </span>
+                    {group?.service.slug === 'n8n' && !issue && account.connectionId && (
+                      <GatewayUsageLine connectionId={account.connectionId} />
+                    )}
                   </div>
                   <div className="app-account-actions">
                     {account.canReconnect && (
@@ -381,6 +384,62 @@ export function AppAccountManager({
         </DialogContent>
       </Dialog>
     </>
+  );
+}
+
+type GatewayUsage = {
+  balanceUsd: number | null;
+  dailyLimitUsd: number | null;
+  spentTodayUsd: number;
+  remainingTodayUsd: number | null;
+  resetsAt: string;
+};
+
+const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+
+function gatewayUsageText(usage: GatewayUsage) {
+  const today =
+    usage.dailyLimitUsd === null
+      ? `${usd.format(usage.spentTodayUsd)} today`
+      : `${usd.format(usage.spentTodayUsd)} of ${usd.format(usage.dailyLimitUsd)} today`;
+  return usage.balanceUsd === null ? today : `${usd.format(usage.balanceUsd)} left · ${today}`;
+}
+
+function GatewayUsageLine({ connectionId }: { connectionId: string }) {
+  const [state, setState] = useState<
+    | { status: 'loading' }
+    | { status: 'ready'; usage: GatewayUsage }
+    | { status: 'error'; message: string }
+  >({ status: 'loading' });
+  useEffect(() => {
+    let active = true;
+    api<GatewayUsage>(`/api/apps/n8n/${encodeURIComponent(connectionId)}/gateway-usage`).then(
+      (usage) => active && setState({ status: 'ready', usage }),
+      (error: unknown) => active && setState({ status: 'error', message: errorMessage(error) }),
+    );
+    return () => {
+      active = false;
+    };
+  }, [connectionId]);
+  if (state.status === 'loading')
+    return <span className="app-account-gateway">Checking Gateway credits…</span>;
+  if (state.status === 'error')
+    return (
+      <span className="app-account-gateway" data-attention title={state.message}>
+        Gateway credits: {state.message}
+      </span>
+    );
+  const resets = new Date(state.usage.resetsAt).toLocaleTimeString([], {
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+  return (
+    <span
+      className="app-account-gateway"
+      title={`The daily limit resets at ${resets}. Your n8n admin sets the limit.`}
+    >
+      Gateway credits: {gatewayUsageText(state.usage)}
+    </span>
   );
 }
 
