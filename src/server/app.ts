@@ -501,7 +501,7 @@ export async function createApp(dependencies: AppDependencies = {}) {
       ),
       pool.query<{ id: string }>(
         `SELECT m.id FROM turns waiting JOIN LATERAL (
-          SELECT m.id,m.answer_choices FROM messages m WHERE m.turn_id=waiting.id AND m.owner_id=waiting.owner_id
+          SELECT m.* FROM messages m WHERE m.turn_id=waiting.id AND m.owner_id=waiting.owner_id
             AND m.thread_id=waiting.thread_id AND m.role='assistant' AND m.hidden_at IS NULL
           ORDER BY m.created_at DESC,m.id DESC LIMIT 1
         ) m ON true
