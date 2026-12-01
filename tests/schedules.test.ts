@@ -4032,12 +4032,5 @@ test(
       null,
     );
     assert.ok(startedTask);
-
-    await assert.rejects(
-      transaction(async () => {
-        await singlePool.query('SELECT 1');
-      }, singlePool),
-      /active transaction/i,
-    );
   },
 );

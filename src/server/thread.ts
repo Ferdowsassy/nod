@@ -1908,8 +1908,6 @@ async function claimTurns(threadId: string) {
       "SELECT session_id,proactive FROM turns WHERE thread_id=$1 AND owner_id=$2 AND status='running'",
       [threadId, ownerId],
     );
-    const maxSessions = Math.max(2, (pool.options.max ?? 12) - 2);
-    if (busy.rows.length >= maxSessions) return [];
     const { rows } = await client.query(
       `SELECT * FROM turns u WHERE thread_id=$1 AND owner_id=$2 AND status='queued'
        AND NOT EXISTS (SELECT 1 FROM turns d WHERE d.owner_id=$2 AND d.session_id=u.session_id AND d.status='queued' AND d.start_after>now())
@@ -1918,11 +1916,10 @@ async function claimTurns(threadId: string) {
     );
     const sessions = new Set(busy.rows.map((row) => row.session_id as string));
     const claimed = rows.filter((row) => {
-      if (sessions.has(row.session_id) || sessions.size >= maxSessions) return false;
+      if (sessions.has(row.session_id)) return false;
       sessions.add(row.session_id);
       return true;
     });
-    if (!claimed.length) return [];
     const updated = await client.query<{ id: string; fence_token: number }>(
       `UPDATE turns SET status='running',started_at=now(),fence_token=fence_token+1,
        lease_expires_at=now()+($2::bigint * interval '1 millisecond')

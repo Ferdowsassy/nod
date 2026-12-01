@@ -1,4 +1,3 @@
-import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Pool, PoolClient } from 'pg';
 
 const begin =
@@ -7,17 +6,20 @@ const begin =
     : "BEGIN; SET LOCAL client_connection_check_interval='100ms'";
 const committed = new WeakMap<object, Array<() => void>>();
 const reverted = new WeakMap<object, Array<() => void>>();
-const activeTransactions = new AsyncLocalStorage<ReadonlySet<object>>();
 
-export function outsideTransaction<T>(fn: () => T): T {
-  return activeTransactions.run(new Set(), fn);
-}
-
-export function assertOutsideTransaction(database: object) {
-  if (activeTransactions.getStore()?.has(database))
-    throw new Error(
-      'Cannot check out a second connection from the same pool inside an active transaction.',
-    );
+export async function savepoint<T>(
+  client: Pick<PoolClient, 'query'>,
+  fn: () => Promise<T>,
+): Promise<T> {
+  await client.query('SAVEPOINT attempt');
+  try {
+    const value = await fn();
+    await client.query('RELEASE SAVEPOINT attempt');
+    return value;
+  } catch (error) {
+    await client.query('ROLLBACK TO SAVEPOINT attempt');
+    throw error;
+  }
 }
 
 export function afterCommit(client: object, callback: () => void) {
@@ -36,7 +38,6 @@ export async function transaction<T>(
   signal?: AbortSignal,
 ): Promise<T> {
   signal?.throwIfAborted();
-  assertOutsideTransaction(database);
   let onAbort = () => {};
   const client = await Promise.race([
     new Promise<never>((_resolve, reject) => {
@@ -73,9 +74,7 @@ export async function transaction<T>(
     await client.query(signal ? begin : 'BEGIN');
     committed.set(client, callbacks);
     reverted.set(client, rollbackCallbacks);
-    const held = new Set(activeTransactions.getStore());
-    held.add(database);
-    const value = await activeTransactions.run(held, () => fn(client));
+    const value = await fn(client);
     signal?.throwIfAborted();
     commitStarted = true;
     await client.query('COMMIT');

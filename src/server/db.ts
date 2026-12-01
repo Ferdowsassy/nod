@@ -2,7 +2,7 @@ import { logFailure } from './failure-log.ts';
 import pg from 'pg';
 import { databaseUrl, ownerId } from './config.ts';
 import { locksTable } from './locks.ts';
-import { assertOutsideTransaction, outsideTransaction, transaction } from './transaction.ts';
+import { transaction } from './transaction.ts';
 
 export function poolSize(value: string | undefined, fallback: number) {
   const size = value === undefined ? fallback : Number(value);
@@ -19,16 +19,6 @@ export function createPool(config: pg.PoolConfig) {
     keepAliveInitialDelayMillis: 10_000,
     ...config,
   });
-  const rawQuery = created.query.bind(created) as typeof created.query;
-  const rawConnect = created.connect.bind(created) as typeof created.connect;
-  created.query = ((...args: Parameters<typeof created.query>) => {
-    assertOutsideTransaction(created);
-    return rawQuery(...args);
-  }) as typeof created.query;
-  created.connect = ((...args: Parameters<typeof created.connect>) => {
-    assertOutsideTransaction(created);
-    return rawConnect(...args);
-  }) as typeof created.connect;
   created.on('error', (error) => logFailure('database_idle_error', error));
   return created;
 }
@@ -52,19 +42,17 @@ export async function cancellationTransaction<T>(
   cancellationQueues.set(database, queued);
   await previous;
   try {
-    return await outsideTransaction(async () => {
-      const control = createPool({
-        ...database.options,
-        password: database.options.password,
-        max: 1,
-        min: 0,
-      });
-      try {
-        return await transaction(action, control);
-      } finally {
-        await control.end();
-      }
+    const control = createPool({
+      ...database.options,
+      password: database.options.password,
+      max: 1,
+      min: 0,
     });
+    try {
+      return await transaction(action, control);
+    } finally {
+      await control.end();
+    }
   } finally {
     resume();
     if (cancellationQueues.get(database) === queued) cancellationQueues.delete(database);

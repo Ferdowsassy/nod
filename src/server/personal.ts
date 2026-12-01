@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { InstructionChange } from './owner-instructions.ts';
 import type { PoolClient } from 'pg';
 import type { FastifyInstance } from 'fastify';
-import { afterCommit } from './transaction.ts';
+import { afterCommit, savepoint } from './transaction.ts';
 import { createPreferencesStore } from './preferences.ts';
 import { controlInput, forgetInput, forgetReview, type MemoryService } from './memory.ts';
 import type { LearnedSkills } from './learned-skills.ts';
@@ -238,9 +238,9 @@ export function createPersonalService(dependencies: PersonalDependencies) {
         properties: { section: 'models', operation: 'update' },
       });
       afterCommit(client ?? pool, refresh);
-      const projection = await dependencies
-        .modelProjection?.(input.scope, input.id, model, client)
-        .catch(() => null);
+      const project = async () =>
+        dependencies.modelProjection?.(input.scope, input.id, model, client);
+      const projection = await (client ? savepoint(client, project) : project()).catch(() => null);
       return {
         scope: input.scope,
         ...(input.id ? { id: input.id } : {}),

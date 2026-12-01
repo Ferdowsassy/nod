@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import { openVaultValue, sealVaultValue } from './vault-crypto.ts';
+import { transaction } from './transaction.ts';
 import {
   ChannelSetupFailure,
   telegramSecret,
@@ -213,12 +214,15 @@ async function databaseStore(pool: Pool, owner: string) {
         )
       ).rows;
     },
-    async save(row: ChannelSettingsRow) {
-      await pool.query(
-        `INSERT INTO channel_settings(owner_id,provider,enabled,ciphertext,summary) VALUES($1,$2,$3,$4,$5)
-         ON CONFLICT(owner_id,provider) DO UPDATE SET enabled=EXCLUDED.enabled,ciphertext=EXCLUDED.ciphertext,summary=EXCLUDED.summary,updated_at=now()`,
-        [owner, row.provider, row.enabled, row.ciphertext, JSON.stringify(row.summary)],
-      );
+    async save(row: ChannelSettingsRow, beforeCommit?: () => Promise<void>) {
+      return transaction(async (client) => {
+        await client.query(
+          `INSERT INTO channel_settings(owner_id,provider,enabled,ciphertext,summary) VALUES($1,$2,$3,$4,$5)
+           ON CONFLICT(owner_id,provider) DO UPDATE SET enabled=EXCLUDED.enabled,ciphertext=EXCLUDED.ciphertext,summary=EXCLUDED.summary,updated_at=now()`,
+          [owner, row.provider, row.enabled, row.ciphertext, JSON.stringify(row.summary)],
+        );
+        await beforeCommit?.();
+      }, pool);
     },
     async activate(provider: ChannelProvider) {
       return (
@@ -506,9 +510,13 @@ export async function createChannelSettings(
         return { ok: true, channel: summary, ...(pairingUrl ? { pairingUrl } : {}) };
       }
       try {
-        if (unlink) await options.unlink?.();
-        await options.apply(nextEnvironment);
-        await store.save({ provider, enabled: input !== undefined, ciphertext, summary });
+        await store.save(
+          { provider, enabled: input !== undefined, ciphertext, summary },
+          async () => {
+            if (unlink) await options.unlink?.();
+            await options.apply(nextEnvironment);
+          },
+        );
       } catch (error) {
         try {
           await options.apply(oldEnvironment);
