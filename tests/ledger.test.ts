@@ -581,7 +581,7 @@ test(
 );
 
 test(
-  'hot message, turn, event, integration queue and history search queries use index scans and prune delivered integration events',
+  'hot message, turn, event, integration queue and history search queries use index scans',
   { skip: !process.env.TEST_DATABASE_URL, timeout: 45_000 },
   async (t) => {
     const suffix = randomUUID().replaceAll('-', '').slice(0, 16);
@@ -608,7 +608,7 @@ test(
 
     try {
       await db.initializeDatabase();
-      const integrations = await createIntegrations(pool, {
+      await createIntegrations(pool, {
         ownerId: owner,
         baseUrl: 'http://localhost:4310',
         provider: {
@@ -738,33 +738,25 @@ test(
         },
       );
 
-      await t.test(
-        'integration_events 5s queue poll uses partial queue index and prunes stale delivered events',
-        async () => {
-          const pollPlan = await pool.query<{
-            'QUERY PLAN': Array<{ Plan: Record<string, unknown> }>;
-          }>(
-            `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)
+      await t.test('integration_events 5s queue poll uses partial queue index', async () => {
+        const pollPlan = await pool.query<{
+          'QUERY PLAN': Array<{ Plan: Record<string, unknown> }>;
+        }>(
+          `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)
            SELECT e.id FROM integration_events e
            WHERE e.provider_id=$1 AND e.owner_id=$2
              AND (e.state='queued' OR (e.state='processing' AND e.claimed_at < now() - interval '5 minutes'))
            ORDER BY e.created_at LIMIT 1`,
-            ['composio', owner],
-          );
-          const pollNodes = collectNodes(pollPlan.rows[0]!['QUERY PLAN'][0]!.Plan);
-          assert.equal(
-            pollNodes.some(
-              (n) => n['Node Type'] === 'Seq Scan' && n['Relation Name'] === 'integration_events',
-            ),
-            false,
-          );
-          await integrations.drain();
-          const remainingOld = await pool.query<{ n: number }>(
-            "SELECT count(*)::int AS n FROM integration_events WHERE state='delivered' AND created_at < now() - interval '7 days'",
-          );
-          assert.equal(remainingOld.rows[0]?.n, 0);
-        },
-      );
+          ['composio', owner],
+        );
+        const pollNodes = collectNodes(pollPlan.rows[0]!['QUERY PLAN'][0]!.Plan);
+        assert.equal(
+          pollNodes.some(
+            (n) => n['Node Type'] === 'Seq Scan' && n['Relation Name'] === 'integration_events',
+          ),
+          false,
+        );
+      });
 
       await t.test(
         'history search pushes full-text query into GIN index without sequential scanning messages',

@@ -51,7 +51,6 @@ export function createModelTraces(deliver?: ModelTraceDelivery, appVersion?: str
   let loaded: { profile: string; text: (value: string) => string } | undefined;
   let seen = -1;
   const cache = new Map<string, string>();
-  const captureCache = new Map<string, string>();
   let stopping = new AbortController();
   const salt = randomBytes(32);
   const pseudonym = (value: string) =>
@@ -164,7 +163,6 @@ export function createModelTraces(deliver?: ModelTraceDelivery, appVersion?: str
       if (options.secrets) {
         secrets = options.secrets;
         secretText = createTextRedactor(secrets);
-        captureCache.clear();
         loaded = undefined;
       }
       if (options.profile) {
@@ -182,29 +180,15 @@ export function createModelTraces(deliver?: ModelTraceDelivery, appVersion?: str
       const plain = (value: string) =>
         redact(homes.reduce((result, path) => result.replaceAll(path, '~'), value));
       const text = (value: string): string => {
-        if (!value) return value;
-        const cacheKey =
-          value.length <= 256
-            ? `s:${value}`
-            : `h:${createHash('sha256').update(value).digest('base64')}`;
-        const hit = captureCache.get(cacheKey);
-        if (hit !== undefined) return hit;
         const trimmed = value.trim();
-        let redacted: string;
-        if (!/^[[{]/.test(trimmed)) {
-          redacted = plain(value);
-        } else {
-          try {
-            redacted = JSON.stringify(withoutSecretKeys(JSON.parse(trimmed)), (_key, item) =>
-              typeof item === 'string' ? text(item) : item,
-            );
-          } catch {
-            redacted = plain(value);
-          }
+        if (!/^[[{]/.test(trimmed)) return plain(value);
+        try {
+          return JSON.stringify(withoutSecretKeys(JSON.parse(trimmed)), (_key, item) =>
+            typeof item === 'string' ? text(item) : item,
+          );
+        } catch {
+          return plain(value);
         }
-        if (captureCache.size >= cacheLimit) captureCache.clear();
-        captureCache.set(cacheKey, redacted);
-        return redacted;
       };
       sink({
         turnId,

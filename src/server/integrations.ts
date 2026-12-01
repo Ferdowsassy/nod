@@ -280,7 +280,6 @@ export async function initializeIntegrationSchema(pool: Pool) {
       ON CONFLICT DO NOTHING;
     ALTER TABLE integration_events ADD COLUMN IF NOT EXISTS poll_connection_id uuid;
     CREATE INDEX IF NOT EXISTS integration_events_pending ON integration_events(provider_id,owner_id,created_at) WHERE state IN ('queued','processing');
-    CREATE INDEX IF NOT EXISTS integration_events_prune ON integration_events(created_at) WHERE state IN ('delivered','discarded');
     CREATE INDEX IF NOT EXISTS integration_events_account_slug ON integration_events(owner_id,account_id,slug);
   `);
 }
@@ -2372,8 +2371,6 @@ export async function createIntegrations(pool: Pool, options: IntegrationOptions
     return polling;
   }
 
-  let lastEventPruneAt = 0;
-
   async function drain() {
     if (draining || !provider.configured) return;
     draining = true;
@@ -2385,12 +2382,6 @@ export async function createIntegrations(pool: Pool, options: IntegrationOptions
       AND ($3::text IS NULL OR c.configuration_id=$3)`;
     const scope = [providerId, configuredOwner, provider.configurationId ?? null];
     try {
-      if (Date.now() - lastEventPruneAt >= 60_000) {
-        lastEventPruneAt = Date.now();
-        await pool.query(
-          "DELETE FROM integration_events WHERE state IN ('delivered','discarded') AND created_at < now() - interval '7 days'",
-        );
-      }
       await pool.query(
         `UPDATE integration_events e SET state = 'discarded' WHERE provider_id=$1 AND e.owner_id=$2
          AND state IN ('queued','processing') AND NOT EXISTS (${currentConnection})
