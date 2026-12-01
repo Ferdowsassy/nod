@@ -16141,18 +16141,17 @@ test(
           return Buffer.from(`synthetic-bytes:${path}`);
         },
         speech: {
-          id: 'fixture',
           configured: false,
-          voices: () => [],
-          defaultVoice: () => 'none',
-          speechInputFormat: () => 'wav',
           synthesize: async () => ({
-            bytes: new Uint8Array(),
+            bytes: Buffer.alloc(0),
             mimeType: 'audio/wav',
             fileName: 'a.wav',
           }),
-          transcribe: async () => '',
         },
+        requestCredential: async () => ({ filled: true }),
+        integration: async () => ({}),
+        browserStep: async () => 'run',
+        manage: async () => ({}),
         runTurn: async (ctx) => {
           if (holdObserver && ctx.prompt.startsWith('Assess the due sources')) {
             await new Promise<void>((resolve) =>
@@ -16204,6 +16203,7 @@ test(
               {
                 id: sourceId,
                 label: 'Synthetic Mail',
+                description: 'Synthetic Mail',
                 kind: 'email',
                 revision: 'r1',
                 readable: true,

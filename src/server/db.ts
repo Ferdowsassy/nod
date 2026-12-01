@@ -2,9 +2,9 @@ import { logFailure } from './failure-log.ts';
 import pg from 'pg';
 import { databaseUrl, ownerId } from './config.ts';
 import { locksTable } from './locks.ts';
-import { transaction } from './transaction.ts';
+import { assertOutsideTransaction, outsideTransaction, transaction } from './transaction.ts';
 
-function poolSize(value: string | undefined, fallback: number) {
+export function poolSize(value: string | undefined, fallback: number) {
   const size = value === undefined ? fallback : Number(value);
   if (!Number.isSafeInteger(size) || size < 1)
     throw new Error('The database pool size must be a positive whole number.');
@@ -19,6 +19,16 @@ export function createPool(config: pg.PoolConfig) {
     keepAliveInitialDelayMillis: 10_000,
     ...config,
   });
+  const rawQuery = created.query.bind(created) as typeof created.query;
+  const rawConnect = created.connect.bind(created) as typeof created.connect;
+  created.query = ((...args: Parameters<typeof created.query>) => {
+    assertOutsideTransaction(created);
+    return rawQuery(...args);
+  }) as typeof created.query;
+  created.connect = ((...args: Parameters<typeof created.connect>) => {
+    assertOutsideTransaction(created);
+    return rawConnect(...args);
+  }) as typeof created.connect;
   created.on('error', (error) => logFailure('database_idle_error', error));
   return created;
 }
@@ -42,17 +52,19 @@ export async function cancellationTransaction<T>(
   cancellationQueues.set(database, queued);
   await previous;
   try {
-    const control = createPool({
-      ...database.options,
-      password: database.options.password,
-      max: 1,
-      min: 0,
+    return await outsideTransaction(async () => {
+      const control = createPool({
+        ...database.options,
+        password: database.options.password,
+        max: 1,
+        min: 0,
+      });
+      try {
+        return await transaction(action, control);
+      } finally {
+        await control.end();
+      }
     });
-    try {
-      return await transaction(action, control);
-    } finally {
-      await control.end();
-    }
   } finally {
     resume();
     if (cancellationQueues.get(database) === queued) cancellationQueues.delete(database);

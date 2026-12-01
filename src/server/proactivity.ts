@@ -252,6 +252,7 @@ export function createProactivity(options: {
     );
     ALTER TABLE proactive_issues ADD COLUMN IF NOT EXISTS pending_delivery text;
     ALTER TABLE proactive_sources ADD COLUMN IF NOT EXISTS claimed_turn uuid;
+    ALTER TABLE proactive_sources ADD COLUMN IF NOT EXISTS pending_turn uuid;
     ALTER TABLE proactive_sources ADD COLUMN IF NOT EXISTS reads jsonb NOT NULL DEFAULT '[]';
     ALTER TABLE proactive_sources ADD COLUMN IF NOT EXISTS reads_turn uuid;
     ALTER TABLE proactive_sources ADD COLUMN IF NOT EXISTS quiet_checks integer NOT NULL DEFAULT 0;
@@ -1104,7 +1105,7 @@ export function createProactivity(options: {
       await withTurnLock({ turnId: turn.turnId, signal }, async (client) => {
         await lockProactivity(client, ownerId);
         await client.query(
-          `UPDATE proactive_sources SET claimed_turn=NULL,claimed_token=NULL,claimed_policy=NULL,
+          `UPDATE proactive_sources SET pending_turn=NULL,claimed_turn=NULL,claimed_token=NULL,claimed_policy=NULL,
             claimed_signal=inspected_signal,next_poll=clock_timestamp()
             WHERE owner_id=$1 AND claimed_turn=$2`,
           [ownerId, turn.turnId],
@@ -1368,13 +1369,23 @@ export function createProactivity(options: {
         [ownerId],
       );
       await client.query(
+        `UPDATE proactive_sources s SET pending_turn=NULL,claimed_turn=NULL,claimed_token=NULL,claimed_policy=NULL,
+          claimed_signal=s.inspected_signal,next_poll=clock_timestamp()
+        FROM turns u WHERE s.owner_id=$1 AND u.owner_id=s.owner_id
+          AND (u.id=s.pending_turn OR u.id=s.claimed_turn) AND u.status IN ('failed','cancelled')`,
+        [ownerId],
+      );
+      await client.query(
         `UPDATE proactive_issues i SET next_check=clock_timestamp(),claimed_turn=NULL FROM turns u
         WHERE i.owner_id=$1 AND u.owner_id=i.owner_id AND u.id=i.claimed_turn AND u.status IN ('failed','cancelled') AND i.next_check IS NULL`,
         [ownerId],
       );
       await client.query(
-        `UPDATE proactive_sources s SET scan_turn_id=NULL,scan_checkpoint=NULL FROM turns u
-        WHERE s.owner_id=$1 AND u.owner_id=s.owner_id AND u.id=s.scan_turn_id AND u.status IN ('succeeded','waiting')`,
+        `UPDATE proactive_sources s SET pending_turn=CASE WHEN s.pending_turn=u.id THEN NULL ELSE s.pending_turn END,
+          scan_turn_id=CASE WHEN s.scan_turn_id=u.id THEN NULL ELSE s.scan_turn_id END,
+          scan_checkpoint=CASE WHEN s.scan_turn_id=u.id THEN NULL ELSE s.scan_checkpoint END
+        FROM turns u
+        WHERE s.owner_id=$1 AND u.owner_id=s.owner_id AND (u.id=s.scan_turn_id OR u.id=s.pending_turn) AND u.status IN ('succeeded','waiting')`,
         [ownerId],
       );
       if (!runnable) return;
@@ -1533,10 +1544,10 @@ export function createProactivity(options: {
         proactive: true,
         client,
       });
-      if (!issues.length && !retries.size)
+      if (pending.length)
         await client.query(
-          'UPDATE proactive_sources SET claimed_turn=$3 WHERE owner_id=$1 AND source_id=ANY($2::text[])',
-          [ownerId, pending.map(({ id }) => id), turnId],
+          'UPDATE proactive_sources SET pending_turn=$3::uuid,claimed_turn=CASE WHEN $4::boolean THEN $3::uuid ELSE NULL END WHERE owner_id=$1 AND source_id=ANY($2::text[])',
+          [ownerId, pending.map(({ id }) => id), turnId, !issues.length && !retries.size],
         );
       await client.query(
         'UPDATE proactive_issues SET next_check=NULL,claimed_turn=$3 WHERE owner_id=$1 AND id=ANY($2::uuid[])',
