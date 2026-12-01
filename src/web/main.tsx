@@ -79,13 +79,10 @@ let analyticsClientPromise: Promise<typeof import('./lib/analytics-client')> | n
 sessionStore.subscribe(() => {
   const { session } = sessionStore.getSnapshot();
   const next = session?.user ? session.analytics : undefined;
-  if (next?.enabled || analyticsClientPromise) {
+  configureAnalytics(next);
+  if (next?.enabled) {
     analyticsClientPromise ??= import('./lib/analytics-client');
-    void analyticsClientPromise
-      .then(({ configureAnalytics: configureLoaded }) => configureLoaded(next))
-      .catch(() => configureAnalytics(undefined));
-  } else {
-    configureAnalytics(undefined);
+    void analyticsClientPromise.catch(() => configureAnalytics(undefined));
   }
 });
 

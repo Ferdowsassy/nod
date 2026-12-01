@@ -363,6 +363,12 @@ const openingPending = new Set<string>();
 const viewed = new Set<string>();
 const viewListeners = new Set<() => void>();
 const discoveryConnections = new Map<string, () => void>();
+const pendingCaptures: {
+  generation: number;
+  account: number | undefined;
+  event: string;
+  properties?: Record<string, unknown>;
+}[] = [];
 let nativeOpeningQueue: Promise<unknown> = Promise.resolve();
 
 function requestNativeOpening(consented: boolean, distinctId: string | null) {
@@ -438,14 +444,26 @@ function guardRetryQueue(client: PostHog) {
 
 export function setAnalyticsClient(client: PostHog) {
   posthog = client;
-  if (guardedClients.has(client) || !client._send_request) return;
-  guardedClients.add(client);
-  const send = client._send_request.bind(client);
-  client._send_request = (request) => dispatchRequest(request, send);
+  if (!guardedClients.has(client) && client._send_request) {
+    guardedClients.add(client);
+    const send = client._send_request.bind(client);
+    client._send_request = (request) => dispatchRequest(request, send);
+  }
+  if (configuration?.enabled) {
+    try {
+      applyConfiguration(configuration, surface);
+    } catch {
+      try {
+        suspendAnalytics();
+      } catch {}
+    }
+    for (const listener of viewListeners) listener();
+  }
 }
 
 function suspendAnalytics() {
   generation++;
+  pendingCaptures.length = 0;
   viewed.clear();
   discoveryConnections.clear();
   configuration = undefined;
@@ -594,7 +612,6 @@ function applyConfiguration(
   next: AnalyticsConfiguration | undefined,
   nextSurface: 'web' | 'desktop',
 ) {
-  if (!posthog) return;
   if (!next?.enabled) {
     if ((next || configuration) && desktopAppOpeningAvailable())
       void requestNativeOpening(false, null).catch(() => {});
@@ -605,6 +622,17 @@ function applyConfiguration(
   const surveysChanged = Boolean(configuration?.surveys) !== Boolean(next.surveys);
   const changed = identity !== next.distinctId;
   if (changed) suspendAnalytics();
+  if (!posthog) {
+    configuration = next;
+    configurationAccount = requestAccountVersion();
+    if (changed) {
+      identity = next.distinctId;
+      surveyIdentity = next.distinctId;
+      lastPage = undefined;
+    }
+    return;
+  }
+  const firstInit = !initialized;
   if (initialized && changed) {
     const seen: [string, string][] = [];
     if (surveyIdentity === next.distinctId) {
@@ -674,8 +702,33 @@ function applyConfiguration(
     surveyIdentity = next.distinctId;
     lastPage = undefined;
   }
-  if (next.surveys && (changed || surveysChanged)) posthog.reloadFeatureFlags();
+  if (next.surveys && (firstInit || changed || surveysChanged)) posthog.reloadFeatureFlags();
   captureAppOpened(window.location.pathname);
+  if (pendingCaptures.length) {
+    const queued = pendingCaptures.splice(0);
+    const currentAccount = requestAccountVersion();
+    for (const item of queued) {
+      if (item.generation === generation && item.account === currentAccount) {
+        try {
+          posthog.capture(item.event, item.properties);
+        } catch {}
+      }
+    }
+  }
+}
+
+function sendOrBuffer(event: string, properties?: Record<string, unknown>) {
+  if (!configuration?.enabled) return;
+  if (posthog && initialized) {
+    posthog.capture(event, properties);
+  } else if (pendingCaptures.length < 64) {
+    pendingCaptures.push({
+      generation,
+      account: requestAccountVersion(),
+      event,
+      properties,
+    });
+  }
 }
 
 export function captureAnalytics<Event extends keyof AnalyticsEvents>(
@@ -691,7 +744,7 @@ function captureEvent(
 ) {
   try {
     feedbackActivity.record(event, properties);
-    if (configuration?.enabled) posthog?.capture(event, properties);
+    sendOrBuffer(event, properties as Record<string, unknown> | undefined);
   } catch {}
 }
 
@@ -963,12 +1016,14 @@ export function capturePageview(path: string) {
   feedbackActivity.record('screen', { screen: analyticsRoute(path) });
   if (!configuration?.enabled) return;
   const route = analyticsRoute(path);
-  try {
-    captureAppOpened(route);
-  } catch {}
+  if (posthog && initialized) {
+    try {
+      captureAppOpened(route);
+    } catch {}
+  }
   if (route === lastPage) return;
   lastPage = route;
   try {
-    posthog?.capture('$pageview', { route });
+    sendOrBuffer('$pageview', { route });
   } catch {}
 }
