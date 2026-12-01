@@ -80,18 +80,20 @@ type ProposalRow = {
 type ReturnTarget = 'apps' | 'onboarding' | 'window' | 'desktop';
 
 const catalogMs = 10 * 60_000;
-const gatewayAccessTool = 'get_n8n_gateway_access';
-const hiddenN8nTools = new Set([gatewayAccessTool, 'list_n8n_gateway_services']);
+const hiddenN8nTools = new Set(['list_n8n_gateway_services']);
 const gatewayPathId = '6b1f7c2e-4d3a-4f8e-9c51-2a7e0d9b8f13';
 const gatewayServerName =
   'n8n Gateway: image and video generation, web scraping and search, PDF tools';
 
-const gatewayAccessSchema = z.object({
-  available: z.literal(true),
-  gatewayUrl: z.url(),
-  token: z.string().min(1),
-  expiresAt: z.iso.datetime(),
-});
+const gatewayAccessSchema = z.discriminatedUnion('available', [
+  z.object({
+    available: z.literal(true),
+    gatewayUrl: z.url(),
+    token: z.string().min(1),
+    expiresAt: z.iso.datetime(),
+  }),
+  z.object({ available: z.literal(false) }),
+]);
 
 export type GatewayAccess = { gatewayUrl: string; token: string; expiresAt: number };
 
@@ -1193,18 +1195,27 @@ export async function createDiscoveredConnections(
     signal?: AbortSignal,
   ): Promise<GatewayAccess> {
     const token = await tokenFor(row, instance, signal);
-    const result = (await via(instance).transport.callTool(
-      instance.endpoint,
-      headers(instance, token),
-      gatewayAccessTool,
-      {},
-      signal,
-    )) as { structuredContent?: unknown; content?: Array<{ type?: string; text?: string }> };
-    const text = result.content?.find((block) => block.type === 'text')?.text;
-    const parsed = gatewayAccessSchema.safeParse(
-      result.structuredContent ?? (text ? JSON.parse(text) : undefined),
-    );
+    const response = await via(instance)
+      .transport.http(
+        new URL('gateway-token', instance.endpoint).href,
+        headers(instance, token),
+        'POST',
+        undefined,
+        signal,
+      )
+      .catch((cause: unknown) => {
+        const reason = redactSecretText(String(Object(cause).message ?? cause)).slice(0, 500);
+        if (Object(cause).status === 403)
+          throw error(
+            `n8n refused a Gateway credits token: ${reason}. Reconnect the n8n account in Apps and allow Gateway credits.`,
+            409,
+          );
+        throw error(`The n8n Gateway credits token request failed: ${reason}`, 502);
+      });
+    const parsed = gatewayAccessSchema.safeParse('body' in response ? response.body : undefined);
     if (!parsed.success)
+      throw error('n8n returned a Gateway credits token response Nod cannot read.', 502);
+    if (!parsed.data.available)
       throw error('Gateway credits are not available on this n8n instance.', 409);
     return {
       gatewayUrl: parsed.data.gatewayUrl,
@@ -1692,8 +1703,6 @@ export async function createDiscoveredConnections(
     if (action !== 'CONNECTED_MCP_CALL' || path.kind !== 'mcp')
       throw error('Choose an MCP access path.');
     const tool = z.string().min(1).max(150).parse(args.tool);
-    if (row.service === 'n8n' && tool === gatewayAccessTool)
-      throw error('This n8n tool is reserved for Nod.', 403);
     const input = z.record(z.string(), z.unknown()).parse(args.input ?? {});
     return { row, call: { kind: 'mcp' as const, path, tool, input } };
   }

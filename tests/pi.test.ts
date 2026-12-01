@@ -14643,3 +14643,65 @@ test('n8n Gateway catalog builds priced models on the gateway paths', async (t) 
   assert.equal(qwen!.spec.api, 'openai-completions');
   assert.equal(qwen!.spec.baseUrl, `${root}/v1/gateway/alibaba/compatible-mode/v1`);
 });
+
+test('n8n Gateway runs Google models through the Google adapter', async (t) => {
+  const { createServer } = await import('node:http');
+  const seen: Array<{ url: string; key: string | undefined }> = [];
+  const server = createServer((request, response) => {
+    if (request.url === '/v1/gateway/models') {
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(
+        JSON.stringify({
+          models: [
+            {
+              id: 'gemini-2.5-flash',
+              provider: 'google',
+              api: 'google-generative-ai',
+              path: '/v1/gateway/google',
+              cost: { input: 0.3, output: 2.5, cacheRead: 0.3, cacheWrite: 0.3 },
+            },
+          ],
+        }),
+      );
+      return;
+    }
+    seen.push({ url: request.url ?? '', key: request.headers['x-goog-api-key'] as string });
+    response.writeHead(200, { 'content-type': 'text/event-stream' });
+    response.end(
+      `data: ${JSON.stringify({
+        candidates: [
+          {
+            content: { role: 'model', parts: [{ text: 'Synthetic answer.' }] },
+            finishReason: 'STOP',
+          },
+        ],
+        usageMetadata: { promptTokenCount: 3, candidatesTokenCount: 2, totalTokenCount: 5 },
+      })}\r\n\r\n`,
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  const address = server.address() as import('node:net').AddressInfo;
+  const root = `http://127.0.0.1:${address.port}`;
+  const [definition] = await createPiModelBackend().catalog('n8n-gateway', 'api_key', {
+    type: 'endpoint',
+    url: root,
+    key: 'synthetic-gateway-token',
+  });
+
+  const { runtime, model } = await createPiModelRuntime({
+    provider: 'n8n-gateway',
+    method: 'api_key',
+    effort: 'off',
+    definition: definition!,
+    read: async () => ({ type: 'api_key', key: 'synthetic-gateway-token' }),
+  });
+  const result = await runtime.completeSimple(model, {
+    messages: [{ role: 'user', content: 'Synthetic question.', timestamp: 1 }],
+  });
+
+  assert.equal(result.stopReason, 'stop', result.errorMessage);
+  assert.equal(seen.length, 1);
+  assert.match(seen[0]!.url, /^\/v1\/gateway\/google\/(v1beta\/)?models\/gemini-2\.5-flash:/);
+  assert.equal(seen[0]!.key, 'synthetic-gateway-token');
+});

@@ -247,13 +247,13 @@ Use this for Ollama, LM Studio, vLLM, llama.cpp and hosted services with an Open
 
 <Steps>
 
-1. Connect your n8n account in **Apps**. The instance needs Gateway credits.
+1. Connect your n8n account in **Apps**. The instance needs Gateway credits. On the n8n consent screen, allow **Gateway credits**. If you connected the account before, reconnect it to allow them.
 2. Choose **n8n Gateway** from the provider list.
 3. Choose the **n8n account** and select **Connect**.
 
 </Steps>
 
-Nod asks your n8n instance for a short-lived gateway token and calls the gateway directly. Model use is billed to that instance's Gateway credits. The token never reaches the model. The same n8n account also gives Nod the gateway's tools, such as Firecrawl, Browserbase, pdf.co and LlamaParse.
+Nod asks your n8n instance for a short-lived gateway token and calls the gateway directly. Model use is billed to that instance's Gateway credits, and the gateway caps what apps outside n8n can spend each day. The token never reaches the model. The same n8n account also gives Nod the gateway's tools, such as Firecrawl, Browserbase, pdf.co and LlamaParse.
 
 </TabItem>
 </Tabs>
