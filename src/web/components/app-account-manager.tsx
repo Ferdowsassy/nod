@@ -3,12 +3,19 @@ import type { Connection } from '../../shared/contracts';
 import { errorMessage } from '../lib/api';
 import { connectionIdentity, connectionIssue } from '../lib/secondary-pages';
 import {
+  ArrowUpRight,
+  Brain,
   CircleAlert,
   CircleCheck,
+  FileImage,
+  FileText,
+  FileVideo,
   LoaderCircle,
   Pencil,
   Plus,
   RefreshCw,
+  Search,
+  Sparkles,
   Unlink,
   UserRound,
 } from './icons';
@@ -187,7 +194,6 @@ export function AppAccountManager({
               {group?.service.name} accounts
             </DialogTitle>
           </div>
-          {group?.service.slug === 'n8n' && <GatewayInfo />}
           {error && (
             <div data-analytics-private>
               <Notice onDismiss={onDismissError}>{error}</Notice>
@@ -293,6 +299,7 @@ export function AppAccountManager({
               </div>
             </form>
           )}
+          {group?.service.slug === 'n8n' && <GatewayInfo />}
           {!editingName && (onRename || showAddAccount) && (
             <div className="dialog-actions app-manage-actions">
               {onRename && group && (
@@ -382,21 +389,37 @@ export function AppAccountManager({
   );
 }
 
+const gatewayCapabilities = [
+  { icon: Brain, label: 'Models', detail: 'OpenAI, Anthropic, Google, Moonshot, MiniMax, Alibaba' },
+  { icon: FileImage, label: 'Images', detail: 'Nano Banana, GPT Image, MiniMax' },
+  { icon: FileVideo, label: 'Video', detail: 'MiniMax' },
+  { icon: Search, label: 'Web search and scraping', detail: 'Brave, Browserbase, Firecrawl' },
+  { icon: FileText, label: 'PDFs', detail: 'pdf.co, LlamaParse' },
+];
+
 function GatewayInfo() {
   return (
-    <div className="app-manage-gateway">
-      <strong>Includes the n8n Gateway</strong>
-      <p>With Gateway credits on the instance, Nod can use these without your own API keys:</p>
+    <section className="app-manage-gateway" aria-labelledby="app-manage-gateway-title">
+      <div className="app-manage-gateway-heading">
+        <Sparkles size={16} aria-hidden="true" />
+        <h3 id="app-manage-gateway-title">n8n Gateway</h3>
+      </div>
+      <p>Models and tools billed to the instance's Gateway credits. No API keys needed.</p>
       <ul>
-        <li>AI models from OpenAI, Anthropic, Google, Moonshot, MiniMax and Alibaba, in Models</li>
-        <li>Image generation with Nano Banana, GPT Image and MiniMax</li>
-        <li>Video generation with MiniMax</li>
-        <li>Web search and scraping with Brave, Browserbase and Firecrawl</li>
-        <li>PDF conversion and parsing with pdf.co and LlamaParse</li>
+        {gatewayCapabilities.map(({ icon: Icon, label, detail }) => (
+          <li key={label}>
+            <Icon size={16} aria-hidden="true" />
+            <span>
+              <strong>{label}</strong>
+              <span>{detail}</span>
+            </span>
+          </li>
+        ))}
       </ul>
       <a href={gatewayPricingUrl} target="_blank" rel="noreferrer">
         Gateway credits pricing
+        <ArrowUpRight size={14} aria-hidden="true" />
       </a>
-    </div>
+    </section>
   );
 }
