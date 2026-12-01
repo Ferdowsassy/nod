@@ -61,7 +61,11 @@ import { createChatReadCursorStore } from './chat-read-cursors.mjs';
 import { chromiumFetch } from './chromium-fetch.mjs';
 import { registerArtifactFileHandlers } from './artifact-file-handlers.mjs';
 import { saveArtifactDownload } from './downloads.mjs';
-import { createDesktopLifecycle, startupErrorDetails } from './lifecycle.mjs';
+import {
+  createDesktopLifecycle,
+  startRuntimeWakeMonitor,
+  startupErrorDetails,
+} from './lifecycle.mjs';
 import { createMacEncryption } from './mac-encryption.mjs';
 import {
   createDesktopUpdater,
@@ -278,6 +282,7 @@ let installUpdateOnQuit = true;
 let dismissedUpdateVersion;
 let pendingPreload;
 let stopUpdateChecks;
+let stopWakeMonitor;
 let disposeArtifactFiles;
 let closingEngine = false;
 let tray;
@@ -3220,6 +3225,7 @@ async function quit(complete, failure = 'Nod could not finish shutting down.', u
     (error) => void writeDiagnostic(error.message).catch(() => {}),
   );
   await zoomPersistence;
+  stopWakeMonitor?.();
   stopUpdateChecks?.();
   const stoppingUpdates = updates?.dispose();
   updateReadinessNotice();
@@ -3899,6 +3905,30 @@ else {
           () => {},
         );
       }
+      stopWakeMonitor = startRuntimeWakeMonitor({
+        powerMonitor,
+        active: () =>
+          Boolean(engine) &&
+          enginePreferencesReady &&
+          !closingEngine &&
+          !quitting &&
+          !remoteConnection,
+        checkHealth: async (signal) => {
+          const response = await engineRequest('/api/health', {
+            signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+          });
+          if (!response.ok || (await response.json()).ok !== true)
+            throw new Error(`HTTP ${response.status}`);
+        },
+        recover: async (error) => {
+          void writeDiagnostic(
+            `Local engine did not respond after sleep (${error?.message || 'health_failed'}). Restarting.`,
+            { event: 'wake_recovery' },
+          ).catch(() => {});
+          await stopEngine().catch(() => {});
+          if (!quitting && !remoteConnection) await prepare({ retry: true });
+        },
+      });
       configureAppSession();
       const image = nativeImage.createFromPath(join(desktopRoot, 'main', 'trayTemplate.png'));
       image.setTemplateImage(true);
