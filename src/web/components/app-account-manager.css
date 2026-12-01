@@ -160,9 +160,9 @@
 
 .app-manage-gateway {
   display: grid;
-  gap: 12px;
+  gap: 10px;
   margin-top: 20px;
-  padding: 16px;
+  padding: 14px;
   border: 1px solid var(--border);
   border-radius: 12px;
   font-size: 13px;
@@ -184,36 +184,72 @@
   margin: 0;
   color: var(--muted-foreground);
 }
+.app-manage-gateway-marquee {
+  overflow: hidden;
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 24px,
+    #000 calc(100% - 24px),
+    transparent
+  );
+}
+.app-manage-gateway-track {
+  display: flex;
+  width: max-content;
+  animation: app-manage-gateway-marquee 40s linear infinite;
+}
+.app-manage-gateway-marquee:hover .app-manage-gateway-track {
+  animation-play-state: paused;
+}
+@keyframes app-manage-gateway-marquee {
+  to {
+    transform: translateX(-50%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-manage-gateway-marquee {
+    overflow-x: auto;
+    mask-image: none;
+  }
+  .app-manage-gateway-track {
+    animation: none;
+  }
+  .app-manage-gateway-track ul[aria-hidden] {
+    display: none;
+  }
+}
 .app-manage-gateway ul {
-  display: grid;
-  gap: 10px;
+  display: flex;
+  flex: none;
+  gap: 6px;
   margin: 0;
-  padding: 0;
+  padding: 0 6px 0 0;
   list-style: none;
 }
 .app-manage-gateway li {
-  display: grid;
-  grid-template-columns: 16px minmax(0, 1fr);
-  gap: 10px;
-  align-items: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--foreground);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
 }
-.app-manage-gateway li > svg {
-  margin-top: 2px;
-  color: var(--muted-foreground);
-}
-.app-manage-gateway li strong {
-  display: block;
-  font-weight: 500;
-}
-.app-manage-gateway li span span {
-  color: var(--muted-foreground);
+.app-manage-gateway li > img {
+  flex: none;
+  object-fit: contain;
 }
 .app-manage-gateway a {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  justify-self: start;
+  margin-left: auto;
   color: var(--link);
+  font-size: 12px;
   text-decoration: underline;
   text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
   text-underline-offset: 3px;

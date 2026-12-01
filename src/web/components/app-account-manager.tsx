@@ -4,23 +4,18 @@ import { errorMessage } from '../lib/api';
 import { connectionIdentity, connectionIssue } from '../lib/secondary-pages';
 import {
   ArrowUpRight,
-  Brain,
   CircleAlert,
   CircleCheck,
-  FileImage,
-  FileText,
-  FileVideo,
   LoaderCircle,
   Pencil,
   Plus,
   RefreshCw,
-  Search,
   Sparkles,
   Unlink,
   UserRound,
 } from './icons';
 import { ServiceLogo } from './service-logo';
-import { gatewayPricingUrl } from './models';
+import { gatewayPricingUrl, ModelProviderLogo } from './models';
 import {
   Button,
   Dialog,
@@ -389,12 +384,20 @@ export function AppAccountManager({
   );
 }
 
-const gatewayCapabilities = [
-  { icon: Brain, label: 'Models', detail: 'OpenAI, Anthropic, Google, Moonshot, MiniMax, Alibaba' },
-  { icon: FileImage, label: 'Images', detail: 'Nano Banana, GPT Image, MiniMax' },
-  { icon: FileVideo, label: 'Video', detail: 'MiniMax' },
-  { icon: Search, label: 'Web search and scraping', detail: 'Brave, Browserbase, Firecrawl' },
-  { icon: FileText, label: 'PDFs', detail: 'pdf.co, LlamaParse' },
+const gatewayServices: readonly ({ name: string; offers: string } & (
+  { provider: 'openai' | 'anthropic' | 'moonshotai' } | { logo: string }
+))[] = [
+  { name: 'OpenAI', provider: 'openai', offers: 'Models and images' },
+  { name: 'Anthropic', provider: 'anthropic', offers: 'Models' },
+  { name: 'Google Gemini', logo: 'gemini', offers: 'Models and images' },
+  { name: 'Moonshot', provider: 'moonshotai', offers: 'Models' },
+  { name: 'MiniMax', logo: 'minimax', offers: 'Models, images and video' },
+  { name: 'Alibaba Cloud', logo: 'alibaba', offers: 'Models' },
+  { name: 'Brave Search', logo: 'brave-search', offers: 'Web search' },
+  { name: 'Browserbase', logo: 'browserbase', offers: 'Web pages' },
+  { name: 'Firecrawl', logo: 'firecrawl', offers: 'Web scraping' },
+  { name: 'PDF.co', logo: 'pdfco', offers: 'PDFs' },
+  { name: 'LlamaIndex', logo: 'llamaindex', offers: 'PDF parsing' },
 ];
 
 function GatewayInfo() {
@@ -403,23 +406,37 @@ function GatewayInfo() {
       <div className="app-manage-gateway-heading">
         <Sparkles size={16} aria-hidden="true" />
         <h3 id="app-manage-gateway-title">n8n Gateway</h3>
+        <a href={gatewayPricingUrl} target="_blank" rel="noreferrer">
+          Pricing
+          <ArrowUpRight size={14} aria-hidden="true" />
+        </a>
       </div>
-      <p>Models and tools billed to the instance's Gateway credits. No API keys needed.</p>
-      <ul>
-        {gatewayCapabilities.map(({ icon: Icon, label, detail }) => (
-          <li key={label}>
-            <Icon size={16} aria-hidden="true" />
-            <span>
-              <strong>{label}</strong>
-              <span>{detail}</span>
-            </span>
-          </li>
-        ))}
-      </ul>
-      <a href={gatewayPricingUrl} target="_blank" rel="noreferrer">
-        Gateway credits pricing
-        <ArrowUpRight size={14} aria-hidden="true" />
-      </a>
+      <p>
+        Models, images, video, web search and PDFs, billed to the instance's Gateway credits. No API
+        keys needed.
+      </p>
+      <div className="app-manage-gateway-marquee">
+        <div className="app-manage-gateway-track">
+          {[false, true].map((copy) => (
+            <ul
+              key={String(copy)}
+              aria-label={copy ? undefined : 'Gateway services'}
+              aria-hidden={copy || undefined}
+            >
+              {gatewayServices.map((service) => (
+                <li key={service.name} title={`${service.name}: ${service.offers}`}>
+                  {'provider' in service ? (
+                    <ModelProviderLogo provider={service.provider} size={14} />
+                  ) : (
+                    <img src={`/logos/gateway/${service.logo}.svg`} alt="" width={14} height={14} />
+                  )}
+                  {service.name}
+                </li>
+              ))}
+            </ul>
+          ))}
+        </div>
+      </div>
     </section>
   );
 }
