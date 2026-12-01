@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import { dirname, relative, resolve } from 'node:path';
 import ts from 'typescript';
@@ -15,14 +16,103 @@ async function files(directory) {
   ).flat();
 }
 
+const root = resolve('.');
 const sourceRoot = resolve('src');
+const desktopRoot = resolve('desktop');
 const failures = [];
 const vendor =
-  /^(?:@earendil-works\/|@composio\/|@chat-adapter\/|@whiskeysockets\/|chat$|agent-browser$)/;
-for (const file of await files(sourceRoot)) {
-  if (!/\.[cm]?[jt]sx?$/.test(file)) continue;
-  const name = relative(sourceRoot, file).replaceAll('\\', '/');
-  const layer = name.split('/')[0];
+  /^(?:@earendil-works\/|@composio\/|@chat-adapter\/|@whiskeysockets\/|@1password\/|@modelcontextprotocol\/|@huggingface\/|@pedrobef\/|@spelling-creator\/|@audio\/|chat$|agent-browser$|posthog-node$|pi-web-access(?:\/|$))/;
+
+function resolveLocal(fromFile, specifier) {
+  if (!specifier.startsWith('.')) return null;
+  const base = resolve(dirname(fromFile), specifier);
+  const candidates = [
+    base,
+    base.replace(/\.js$/, '.ts'),
+    base.replace(/\.js$/, '.tsx'),
+    base.replace(/\.mjs$/, '.mts'),
+    `${base}.ts`,
+    `${base}.tsx`,
+    `${base}.js`,
+    `${base}.mjs`,
+    `${base}.cjs`,
+    resolve(base, 'index.ts'),
+    resolve(base, 'index.tsx'),
+    resolve(base, 'index.mjs'),
+    resolve(base, 'index.js'),
+  ];
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return relative(root, candidate).replaceAll('\\', '/');
+  }
+  return null;
+}
+
+function isProcessNode(node, source) {
+  if (ts.isIdentifier(node) && node.text === 'process') return true;
+  if (
+    ts.isPropertyAccessExpression(node) &&
+    ts.isIdentifier(node.expression) &&
+    node.expression.text === 'globalThis' &&
+    node.name.text === 'process'
+  )
+    return true;
+  return node.getText(source) === 'globalThis.process';
+}
+
+function readsProcessEnv(node, source) {
+  if (
+    ts.isPropertyAccessExpression(node) &&
+    node.name.text === 'env' &&
+    isProcessNode(node.expression, source)
+  )
+    return true;
+  if (
+    ts.isElementAccessExpression(node) &&
+    node.argumentExpression &&
+    ts.isStringLiteralLike(node.argumentExpression) &&
+    node.argumentExpression.text === 'env' &&
+    isProcessNode(node.expression, source)
+  )
+    return true;
+  if (
+    ts.isVariableDeclaration(node) &&
+    ts.isObjectBindingPattern(node.name) &&
+    node.initializer &&
+    isProcessNode(node.initializer, source) &&
+    node.name.elements.some((el) => (el.propertyName ?? el.name).getText(source) === 'env')
+  )
+    return true;
+  if (
+    ts.isImportDeclaration(node) &&
+    ts.isStringLiteralLike(node.moduleSpecifier) &&
+    (node.moduleSpecifier.text === 'node:process' || node.moduleSpecifier.text === 'process') &&
+    node.importClause?.namedBindings &&
+    ts.isNamedImports(node.importClause?.namedBindings) &&
+    node.importClause.namedBindings.elements.some(
+      (el) => (el.propertyName ?? el.name).text === 'env',
+    )
+  )
+    return true;
+  return false;
+}
+
+const srcFiles = (await files(sourceRoot)).filter(
+  (file) => /\.[cm]?[jt]sx?$/.test(file) && !file.endsWith('.d.ts') && !file.endsWith('.d.mts'),
+);
+const desktopDirs = ['main', 'preload', 'runtime', 'ui'];
+const desktopFiles = (await Promise.all(desktopDirs.map((dir) => files(resolve(desktopRoot, dir)))))
+  .flat()
+  .filter(
+    (file) => /\.[cm]?[jt]sx?$/.test(file) && !file.endsWith('.d.ts') && !file.endsWith('.d.mts'),
+  );
+
+const runtimeGraph = new Map();
+
+for (const file of [...srcFiles, ...desktopFiles]) {
+  const relRoot = relative(root, file).replaceAll('\\', '/');
+  const isSrc = relRoot.startsWith('src/');
+  const name = isSrc ? relative(sourceRoot, file).replaceAll('\\', '/') : relRoot;
+  const layer = isSrc ? name.split('/')[0] : `desktop/${relRoot.split('/')[1]}`;
   const source = ts.createSourceFile(
     file,
     await readFile(file, 'utf8'),
@@ -30,6 +120,8 @@ for (const file of await files(sourceRoot)) {
     true,
   );
   const problem = (message) => failures.push(`${name}: ${message}`);
+  const runtimeEdges = new Set();
+
   function inspect(node) {
     const specifier =
       (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier;
@@ -40,40 +132,119 @@ for (const file of await files(sourceRoot)) {
     const literal = specifier || dynamic;
     if (literal && ts.isStringLiteralLike(literal)) {
       const dependency = literal.text;
+      const isTypeOnly = Boolean(
+        (ts.isImportDeclaration(node) && node.importClause?.isTypeOnly) ||
+        (ts.isExportDeclaration(node) && node.isTypeOnly),
+      );
       if (vendor.test(dependency) && layer !== 'providers')
         problem(`Vendor dependency ${dependency} belongs in providers.`);
+      if (
+        /^posthog-js(?:\/|$)/.test(dependency) &&
+        name !== 'web/lib/analytics-client.ts' &&
+        name !== 'web/lib/analytics.ts'
+      )
+        problem(`Analytics SDK ${dependency} belongs in web/lib/analytics-client.ts.`);
       if (dependency.startsWith('.')) {
-        const target = relative(sourceRoot, resolve(dirname(file), dependency))
-          .replaceAll('\\', '/')
-          .split('/')[0];
-        const allowed = {
-          web: ['web', 'shared'],
-          shared: ['shared'],
-          ports: ['ports', 'shared'],
-          runtime: ['runtime', 'ports', 'shared'],
-          providers: ['providers', 'ports', 'shared'],
-          server:
-            name === 'server/composition.ts'
-              ? ['server', 'runtime', 'providers', 'ports', 'shared']
-              : ['server', 'ports', 'shared'],
-        }[layer];
-        if (
-          !allowed?.includes(target) &&
-          !(name === 'server/feedback-delivery.ts' && dependency === '../providers/n8n/feedback.ts')
-        )
-          problem(`Import of ${dependency} crosses the ${layer} boundary.`);
+        const resolvedRel = resolveLocal(file, dependency);
+        if (resolvedRel && !isTypeOnly) runtimeEdges.add(resolvedRel);
+        if (isSrc) {
+          const target = relative(sourceRoot, resolve(dirname(file), dependency))
+            .replaceAll('\\', '/')
+            .split('/')[0];
+          const allowed = {
+            web: ['web', 'shared'],
+            shared: ['shared'],
+            ports: ['ports', 'shared'],
+            runtime: ['runtime', 'ports', 'shared'],
+            providers: ['providers', 'ports', 'shared'],
+            server:
+              name === 'server/composition.ts'
+                ? ['server', 'runtime', 'providers', 'ports', 'shared']
+                : ['server', 'ports', 'shared'],
+          }[layer];
+          if (
+            !allowed?.includes(target) &&
+            !(
+              name === 'server/feedback-delivery.ts' &&
+              dependency === '../providers/n8n/feedback.ts'
+            )
+          )
+            problem(`Import of ${dependency} crosses the ${layer} boundary.`);
+        } else {
+          const targetPath = relative(root, resolve(dirname(file), dependency)).replaceAll(
+            '\\',
+            '/',
+          );
+          const targetTop = targetPath.startsWith('src/')
+            ? `src/${targetPath.split('/')[1]}`
+            : `desktop/${targetPath.split('/')[1]}`;
+          const desktopAllowed = {
+            'desktop/preload': ['desktop/preload'],
+            'desktop/runtime': ['desktop/runtime', 'src/shared'],
+            'desktop/ui': ['desktop/ui', 'src/web', 'src/shared'],
+            'desktop/main': ['desktop/main', 'desktop/runtime', 'src/shared'],
+          }[layer];
+          const allowedHelperBridge =
+            (relRoot === 'desktop/main/feedback.mjs' &&
+              (targetPath === 'src/server/feedback-delivery.ts' ||
+                targetPath === 'src/server/startup-feedback.ts')) ||
+            (relRoot === 'desktop/main/engine.mjs' && targetPath === 'src/server/index.ts') ||
+            (relRoot === 'desktop/main/onepassword.mjs' &&
+              targetPath === 'src/providers/onepassword/helper.ts');
+          if (!desktopAllowed?.includes(targetTop) && !allowedHelperBridge)
+            problem(`Import of ${dependency} crosses the ${layer} boundary.`);
+        }
       }
     }
     if (
-      ts.isPropertyAccessExpression(node) &&
-      node.getText(source) === 'process.env' &&
-      ['runtime', 'ports', 'shared', 'web'].includes(layer)
+      readsProcessEnv(node, source) &&
+      ['runtime', 'ports', 'shared', 'web', 'desktop/ui'].includes(layer)
     )
       problem('Environment configuration belongs in server composition.');
     ts.forEachChild(node, inspect);
   }
   inspect(source);
+  runtimeGraph.set(relRoot, [...runtimeEdges]);
 }
+
+let tarjanIndex = 0;
+const indices = new Map();
+const lowlink = new Map();
+const onStack = new Set();
+const stack = [];
+
+function strongConnect(node) {
+  indices.set(node, tarjanIndex);
+  lowlink.set(node, tarjanIndex);
+  tarjanIndex++;
+  stack.push(node);
+  onStack.add(node);
+  for (const next of runtimeGraph.get(node) ?? []) {
+    if (!runtimeGraph.has(next)) continue;
+    if (!indices.has(next)) {
+      strongConnect(next);
+      lowlink.set(node, Math.min(lowlink.get(node), lowlink.get(next)));
+    } else if (onStack.has(next)) {
+      lowlink.set(node, Math.min(lowlink.get(node), indices.get(next)));
+    }
+  }
+  if (lowlink.get(node) === indices.get(node)) {
+    const scc = [];
+    let member;
+    do {
+      member = stack.pop();
+      onStack.delete(member);
+      scc.push(member);
+    } while (member !== node);
+    if (scc.length > 1)
+      failures.push(`Runtime circular dependency: ${scc.reverse().join(' <-> ')}`);
+  }
+}
+
+for (const node of runtimeGraph.keys()) {
+  if (!indices.has(node)) strongConnect(node);
+}
+
 if (failures.length) {
   console.error(failures.join('\n'));
   process.exitCode = 1;
