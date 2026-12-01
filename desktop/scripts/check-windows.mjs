@@ -147,6 +147,9 @@ if (process.env.WORKSPACE_CONTAINER) {
   } finally {
     await database.end();
   }
+  const { transaction } = await import('./src/server/transaction.ts');
+  const { pool } = await import('./src/server/db.ts');
+  assert.equal(await transaction(async (client) => (await client.query('SELECT value FROM windows_check')).rows[0].value, pool, AbortSignal.timeout(30_000)), 42);
   await import('./desktop/main/engine.mjs');
   const origin = 'http://127.0.0.1:' + port;
   const denied = await fetch(origin + '/api/configuration');
@@ -246,6 +249,29 @@ if (process.env.WORKSPACE_CONTAINER) {
     try {
       database = await openDatabase({ dataRoot: profile, resourcesPath: engine });
       assert.equal(database.pendingMove, false);
+      assert.equal(
+        (
+          await run(
+            system('WindowsPowerShell/v1.0/powershell.exe'),
+            [
+              '-NoProfile',
+              '-NonInteractive',
+              '-Command',
+              "$ErrorActionPreference = 'Stop'; $process = Get-Process -Id $env:NOD_DATABASE_PROCESS; $own = (Split-Path (Split-Path $process.Path)) + '\\'; $process.Modules.FileName | Where-Object { -not $_.StartsWith($own, 'OrdinalIgnoreCase') -and [IO.File]::GetAccessControl($_).GetOwner([Security.Principal.NTAccount]).Value -ne 'NT SERVICE\\TrustedInstaller' }",
+            ],
+            {
+              env: {
+                ...process.env,
+                NOD_DATABASE_PROCESS: (
+                  await readFile(join(profile, 'database/data/postmaster.pid'), 'utf8')
+                ).split(/\r?\n/)[0],
+              },
+            },
+          )
+        ).trim(),
+        '',
+        'PostgreSQL loaded files that come with neither Nod nor Windows.',
+      );
       await run(
         system('WindowsPowerShell/v1.0/powershell.exe'),
         [

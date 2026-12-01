@@ -1,10 +1,10 @@
 {
-  "version": "0.10.2",
-  "previousTag": "nod-v0.10.1",
-  "source": "55967e37a3da9e542d71988d6d5372c04ab745c3",
-  "highlights": "## Nod stays on when you close it 🌙\n\nClosing the window or pressing ⌘Q now closes the app, not Nod. Nod keeps running in the menu bar or tray, so schedules and Telegram or WhatsApp replies keep working. To stop it, choose **Turn Off Nod**. If something would stop, Nod tells you first.\n\nWith **Open at login**, Nod starts in the background when you sign in. It restarts itself if it stops unexpectedly, and installs updates while idle.\n\n**Keep this computer awake when plugged in** is new in **Settings → General**, on by default. With a schedule or a connected channel, a plugged-in computer won't sleep when left idle. Closing the lid still sleeps.\n\n## Sign in on the website's own page 🔐\n\nWhen a task needs a login you haven't saved, you sign in on the website's real page in the **Browser** panel, with its real address.\n\n## Also in this release\n\n- **Faster chat:** replies come back sooner, and longer research runs as a task.\n- **Easier to read:** clearer replies, fixed choice cards, and links to check a booking or order.\n- **Quiet notifications:** silent by default. Turn on **Play a sound** in **Settings → Notifications**.\n- **Online orders:** Nod tries to continue the same order when you follow up.\n- **Setup:** Nod repairs damaged files that left it stuck at **Preparing your browser…**.\n- **Computer use:** no confirmation when Nod only adds text, and apps such as Thunderbird work.",
+  "version": "0.10.5",
+  "previousTag": "nod-v0.10.4",
+  "source": "f3188d4badd4c735789b26a669485935f675e40f",
+  "highlights": "This update gets Nod's browser and workspace working on more Windows PCs, and helps new users find a good next step.\n\n## 🪟 Browser and workspace on more Windows PCs\n\nNod's browser and workspace run in Windows Subsystem for Linux (WSL). If your PC doesn't have it, the Windows installer now offers to install it, then asks whether to restart now or later. Nod opens after the restart, and chat works before it.\n\nSet up Nod earlier and still see \"Nod's browser and workspace aren't available\"? Nod asks you once, the next time you open it. Select **Install WSL**, approve the administrator request, and restart your PC.\n\n## 👋 A next step when you're new\n\nIf you're new and go quiet after Nod's first answer, Nod suggests one thing it can do next, based on an app it read, like your inbox. Select it or reply yes to start. It only does this once.\n\n## Fixed in this release\n\n- **Connecting apps in the web app:** the sign-in window for apps like Gmail and Outlook no longer closes as soon as it opens.",
   "video": {
-    "url": "https://github.com/user-attachments/assets/c955963d-5351-4ff4-a594-513c9c1fffa6",
-    "releaseSha256": "80404f32ce368626036a6160c62f2ade04f81af65f25bc161ec142f6d0f93c1f"
+    "url": "https://github.com/user-attachments/assets/85adb814-1646-40bc-9c43-5872ee7afacc",
+    "releaseSha256": "0e83d9032d64644e7c7eae1e24f18a7ee9abbf2e073981c66fb13ad2a7a9f2f8"
   }
 }
