@@ -279,6 +279,9 @@ export async function initializeIntegrationSchema(pool: Pool) {
       SELECT owner_id,setup_link_hash,slug FROM app_connections WHERE setup_link_hash IS NOT NULL
       ON CONFLICT DO NOTHING;
     ALTER TABLE integration_events ADD COLUMN IF NOT EXISTS poll_connection_id uuid;
+    CREATE INDEX IF NOT EXISTS integration_events_pending ON integration_events(provider_id,owner_id,created_at) WHERE state IN ('queued','processing');
+    CREATE INDEX IF NOT EXISTS integration_events_prune ON integration_events(created_at) WHERE state IN ('delivered','discarded');
+    CREATE INDEX IF NOT EXISTS integration_events_account_slug ON integration_events(owner_id,account_id,slug);
   `);
 }
 
@@ -2369,6 +2372,8 @@ export async function createIntegrations(pool: Pool, options: IntegrationOptions
     return polling;
   }
 
+  let lastEventPruneAt = 0;
+
   async function drain() {
     if (draining || !provider.configured) return;
     draining = true;
@@ -2380,6 +2385,12 @@ export async function createIntegrations(pool: Pool, options: IntegrationOptions
       AND ($3::text IS NULL OR c.configuration_id=$3)`;
     const scope = [providerId, configuredOwner, provider.configurationId ?? null];
     try {
+      if (Date.now() - lastEventPruneAt >= 60_000) {
+        lastEventPruneAt = Date.now();
+        await pool.query(
+          "DELETE FROM integration_events WHERE state IN ('delivered','discarded') AND created_at < now() - interval '7 days'",
+        );
+      }
       await pool.query(
         `UPDATE integration_events e SET state = 'discarded' WHERE provider_id=$1 AND e.owner_id=$2
          AND state IN ('queued','processing') AND NOT EXISTS (${currentConnection})
@@ -2395,8 +2406,8 @@ export async function createIntegrations(pool: Pool, options: IntegrationOptions
           summary: string;
           claim: string;
         }>(
-          `WITH next AS (SELECT e.id FROM integration_events e WHERE e.provider_id=$1 AND e.owner_id=$2 AND (e.state = 'queued' OR
-           (e.state = 'processing' AND e.claimed_at < now() - interval '5 minutes')) AND EXISTS (${currentConnection})
+          `WITH next AS (SELECT e.id FROM integration_events e WHERE e.provider_id=$1 AND e.owner_id=$2 AND e.state IN ('queued','processing') AND (e.state = 'queued' OR
+           e.claimed_at < now() - interval '5 minutes') AND EXISTS (${currentConnection})
            ORDER BY e.created_at LIMIT 1 FOR UPDATE SKIP LOCKED)
            UPDATE integration_events e SET state = 'processing', claimed_at = now() FROM next WHERE e.id = next.id
            RETURNING e.id,e.summary,e.claimed_at::text AS claim`,

@@ -610,6 +610,7 @@ test(
       await db.initializeDatabase();
       const integrations = await createIntegrations(pool, {
         ownerId: owner,
+        baseUrl: 'http://localhost:4310',
         provider: {
           id: 'composio',
           configured: true,
@@ -626,7 +627,17 @@ test(
         refresh() {},
       });
 
-      await pool.query('INSERT INTO threads(id,owner_id) VALUES($1,$2)', [threadId, owner]);
+      const archivedThreadId = randomUUID();
+      await pool.query(
+        'INSERT INTO threads(id,owner_id,archived_at) VALUES($1,$2,NULL),($3,$2,now())',
+        [threadId, owner, archivedThreadId],
+      );
+      await pool.query(
+        `INSERT INTO messages(id,owner_id,thread_id,role,text,created_at)
+         SELECT gen_random_uuid(),$1,$2,'user','Archived chat line ' || g,now() - (g || ' seconds')::interval
+         FROM generate_series(1,12000) g`,
+        [owner, archivedThreadId],
+      );
       await pool.query(
         `INSERT INTO turns(id,owner_id,thread_id,session_id,source,prompt,status,created_at,started_at)
          SELECT gen_random_uuid(),$1,$2,$2,'user','Synthetic turn ' || g,'succeeded',
@@ -760,22 +771,30 @@ test(
         async () => {
           const executedPlans: Array<Array<Record<string, unknown>>> = [];
           const trackedPool = {
-            query: async (sql: string, values?: unknown[]) => {
-              if (sql.includes('FROM messages') || sql.includes('FROM corpus')) {
+            query: (async (sql: unknown, values?: unknown[]) => {
+              if (typeof sql === 'string' && sql.includes('FROM messages')) {
                 const explained = await pool.query<{
                   'QUERY PLAN': Array<{ Plan: Record<string, unknown> }>;
                 }>(`EXPLAIN (ANALYZE, FORMAT JSON) ${sql}`, values);
                 executedPlans.push(collectNodes(explained.rows[0]!['QUERY PLAN'][0]!.Plan));
               }
-              return pool.query(sql, values);
-            },
+              return pool.query(sql as string, values);
+            }) as typeof pool.query,
           };
+          await pool.query('VACUUM ANALYZE threads, messages, turns');
           const search = createHistorySearch({ pool: trackedPool, ownerId: owner });
           const result = await search({ query: 'needlequartztoken' });
           assert.equal(result.totalMatches, 3);
+          const multiResult = await search({ query: 'needlequartztoken marker' });
+          assert.equal(multiResult.totalMatches, 3);
           for (const nodes of executedPlans) {
             assert.equal(
-              nodes.some((n) => n['Node Type'] === 'Seq Scan' && n['Relation Name'] === 'messages'),
+              nodes.some(
+                (n) =>
+                  n['Node Type'] === 'Seq Scan' &&
+                  n['Relation Name'] === 'messages' &&
+                  Number(n['Actual Loops'] ?? 1) > 0,
+              ),
               false,
             );
           }
