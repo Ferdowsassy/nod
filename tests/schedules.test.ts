@@ -3894,7 +3894,7 @@ test(
       CREATE TABLE threads (
         id uuid PRIMARY KEY, owner_id text NOT NULL,
         created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
-        archived_at timestamptz, chat_cleared_at timestamptz, observer_session_id uuid
+        archived_at timestamptz, chat_restarted_at timestamptz, chat_cleared_at timestamptz, observer_session_id uuid
       );
       CREATE UNIQUE INDEX threads_active_owner ON threads(owner_id) WHERE archived_at IS NULL;
       CREATE TABLE turns (
@@ -3906,6 +3906,7 @@ test(
         background boolean NOT NULL DEFAULT false, automatic boolean NOT NULL DEFAULT false,
         withdrawn boolean NOT NULL DEFAULT false, context_exhausted boolean NOT NULL DEFAULT false,
         handoff_browser_id text, start_after timestamptz, outside_action_at timestamptz,
+        lease_expires_at timestamptz, fence_token integer NOT NULL DEFAULT 0, retry_count integer NOT NULL DEFAULT 0,
         created_at timestamptz NOT NULL DEFAULT now(), started_at timestamptz, finished_at timestamptz
       );
       CREATE UNIQUE INDEX turns_owner_source ON turns(owner_id,source_id) WHERE source_id IS NOT NULL;
