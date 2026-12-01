@@ -3442,6 +3442,138 @@ test('task handoff shows only the start message unless a steered request needs a
     });
 });
 
+test('foreground chat turns block duplicate app, browser, and web detours after task start', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'nod-task-detour-guard-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  let startedTasks = 0;
+  let integrationCalls = 0;
+  let browserCalls = 0;
+  let webCalls = 0;
+  const posted: string[] = [];
+  const steeredId = randomUUID();
+  let steered = false;
+  const computer = fakeComputer();
+  const runtime = createAgentRuntime({
+    agent: {
+      open: async (input) => ({
+        resumed: false,
+        abort() {},
+        dispose() {},
+        prompt: async () => {
+          const apps = input.tools.find((tool) => tool.name === 'apps')!;
+          const browser = input.tools.find((tool) => tool.name === 'browser')!;
+          const taskTool = input.tools.find((tool) => tool.name === 'task')!;
+          const sendMessage = input.tools.find((tool) => tool.name === 'send_message')!;
+          if (input.sessionId !== input.threadId) {
+            await apps.execute({ action: 'SEARCH_TOOLS', args: { query: 'onedrive' } });
+            await browser.execute({ action: 'open', url: 'https://example.test/files' });
+            input.onEvent({ type: 'final', text: 'Task finished.' });
+            input.onEvent({ type: 'message_end', status: 'succeeded' });
+            return;
+          }
+          await taskTool.execute({
+            action: 'start',
+            title: 'Open synthetic spreadsheet',
+            doneWhen: 'Spreadsheet contents read',
+            now: 'Opening spreadsheet',
+            message: 'On it, opening the spreadsheet.',
+          });
+          await assert.rejects(
+            apps.execute({ action: 'SEARCH_TOOLS', args: { query: 'onedrive' } }),
+            /background task is already running/,
+          );
+          await assert.rejects(
+            apps.execute({ action: 'ONE_DRIVE_DOWNLOAD_FILE', args: { id: 'synthetic-1' } }),
+            /background task is already running/,
+          );
+          await assert.rejects(
+            browser.execute({ action: 'open', url: 'https://example.test/share' }),
+            /background task is already running/,
+          );
+          await assert.rejects(
+            input.runTool('fetch_content', { url: 'https://example.test/share' }, async () => {
+              webCalls++;
+              return { content: [{ type: 'text', text: 'fetched' }] };
+            }),
+            /background task is already running/,
+          );
+          await taskTool.execute({
+            action: 'start',
+            title: 'Second independent goal',
+            doneWhen: 'Second goal done',
+            now: 'Starting second goal',
+            message: 'Also checking the second request.',
+          });
+          await sendMessage.execute({ text: 'Direct answer for another part.', intent: 'update' });
+          const next = await input.nextMessages?.();
+          assert.equal(next?.length, 1);
+          await apps.execute({ action: 'SEARCH_TOOLS', args: { query: 'calendar' } });
+          input.onEvent({ type: 'final', text: 'Answered steered request.' });
+          input.onEvent({ type: 'message_end', status: 'succeeded' });
+        },
+      }),
+      dispose() {},
+    },
+    computer: {
+      ...computer,
+      act: async (id, action, signal) => {
+        browserCalls++;
+        return computer.act(id, action, signal);
+      },
+    },
+    workspace: fakeWorkspace(),
+  });
+  t.after(() => runtime.dispose());
+  const base = context(directory);
+  const chatResult = await runtime.runTurn({
+    ...base,
+    turnId: randomUUID(),
+    prompt: 'Open synthetic spreadsheet in OneDrive.',
+    task: async () => ({ id: `task-${++startedTasks}` }),
+    integration: async () => {
+      integrationCalls++;
+      return { ok: true };
+    },
+    reply: async (text) => {
+      posted.push(text);
+    },
+    takeMessages: async () =>
+      steered
+        ? []
+        : ((steered = true),
+          [{ id: steeredId, text: 'What is on my calendar today?', attachments: [] }]),
+  });
+  assert.equal(chatResult.status, 'succeeded');
+  assert.equal(startedTasks, 2);
+  assert.equal(integrationCalls, 1);
+  assert.equal(browserCalls, 0);
+  assert.equal(webCalls, 0);
+  assert.deepEqual(posted, ['Direct answer for another part.', 'Answered steered request.']);
+
+  const taskSessionId = randomUUID();
+  const taskResult = await runtime.runTurn({
+    ...base,
+    turnId: randomUUID(),
+    sessionId: taskSessionId,
+    taskContext: {
+      id: taskSessionId,
+      title: 'Open synthetic spreadsheet',
+      doneWhen: 'Spreadsheet contents read',
+      brief: 'Read the file via OneDrive.',
+      revision: 1,
+    },
+    prompt: 'Open synthetic spreadsheet in OneDrive.',
+    integration: async () => {
+      integrationCalls++;
+      return { ok: true };
+    },
+    reply: async () => {},
+  });
+  assert.equal(taskResult.status, 'succeeded');
+  assert.equal(integrationCalls, 2);
+  assert.equal(browserCalls, 1);
+});
+
 test('a paused turn cannot start a subagent still preparing and failed children return errors', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'nod-delegate-stop-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -6633,6 +6765,10 @@ test('Pi bounds compaction summary output for reasoning-only OpenAI models', asy
   assert.ok(
     !reasoningEnabled || boundedOutput,
     `Expected compaction on ${sol.id} to disable reasoning or bound max_output_tokens (got model=${summaryBody.model}, reasoning=${JSON.stringify(summaryBody.reasoning)}, max_output_tokens=${summaryBody.max_output_tokens})`,
+  );
+  assert.equal(summaryBody.reasoning?.effort, 'low');
+  assert.ok(
+    bodies.filter((body) => !summary(body)).every((body) => body.max_output_tokens === 128_000),
   );
 });
 

@@ -3183,6 +3183,8 @@ async function initializeApplication(
             ? await discovered.approvalDetails(action, resolved!, options.signal)
             : undefined;
         const verdict = await trust.check(turn, action, resolved ?? args, options.signal);
+        const work = !verdict.confirm && verdict.basis.kind === 'read' ? readWork : 'action';
+        integrations.serviceWait(work, action);
         const prepared = resolved ?? (await prepare());
         let connected = http;
         let targetBinding: string | undefined;
@@ -3359,7 +3361,7 @@ async function initializeApplication(
               turn,
               options.signal,
               connected?.verifiedBinding ?? targetBinding,
-              !verdict.confirm && verdict.basis.kind === 'read' ? readWork : 'action',
+              work,
             );
             await ledger.action(
               turn.turnId,

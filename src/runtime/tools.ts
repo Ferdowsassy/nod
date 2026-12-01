@@ -1759,7 +1759,7 @@ export function nodTools(
         return {
           ...(result as object),
           message:
-            'The task has started and its start message is already visible. The task now does this work in its own session and reports its result. Text you write after this is not shown: if another request still needs an answer, send it with send_message, otherwise end the turn.',
+            'The task has started and its start message is already visible. The task now does this work in its own session and reports its result. Do not run app, browser, web or workspace tools for this goal in chat. Text you write after this is not shown: start another task if the owner sent a separate request that needs tools, answer any direct question with send_message, or end the turn.',
         };
       if (p.action === 'reply')
         return {

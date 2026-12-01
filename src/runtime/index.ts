@@ -158,6 +158,19 @@ const browserTools = new Set(['browser', 'browser_run', 'sign_in', 'pay']);
 const confirmationNotice = 'The confirmation question is in chat. Wait for the reply.';
 const reportingTools = new Set(['ask_user', 'send_message', 'share_file']);
 const reportingTaskActions = new Set(['finish', 'list', 'stop', 'update']);
+const taskHandoffTools = new Set([
+  'task',
+  'send_message',
+  'react_to_message',
+  'ask_user',
+  'memory',
+  'nod',
+  'skills',
+  'share_file',
+  'create_audio',
+  'tool_search',
+  'codemode',
+]);
 const limitActions = new Set(['usage_get', 'limits_update']);
 const dollars = (value: number) => `$${Number.isInteger(value) ? value : value.toFixed(2)}`;
 const delimitedTools = new Set([
@@ -676,6 +689,16 @@ export function createAgentRuntime(dependencies: {
             `This work has passed the ${dollars(context.checkIn!.budgetUsd)} check-in since the owner's last message.${checkInPlan >= 0.005 ? ' Some of it is ChatGPT plan usage counted at API prices, which costs the owner nothing extra; write {plan} where you state that part.' : ''} Do no more work now. Call ask_user to state the cost and what continuing would do, then ask whether to keep going. Write {spent} exactly where the question states what this work has used; Nod puts in the current amount when it asks. Follow the shared reporting rules for any result you include.`,
           );
         }
+        if (
+          coordinator &&
+          source === execution &&
+          taskStartRevision === requestRevision &&
+          !owed.length &&
+          !taskHandoffTools.has(name)
+        )
+          throw new Error(
+            'A background task is already running this work in its own session. Do not duplicate it in chat: start another task with task start if the owner sent a separate request that needs tools, use send_message or ask_user only if another request needs an immediate reply, or end the turn.',
+          );
         const id = randomUUID();
         const started = performance.now();
         const eventLabel =
