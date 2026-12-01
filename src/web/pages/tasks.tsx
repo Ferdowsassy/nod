@@ -431,7 +431,7 @@ export function Scheduled({
   useEffect(() => {
     if (hasActiveInactiveSchedule && inactiveGroup.current) inactiveGroup.current.open = true;
   }, [hasActiveInactiveSchedule, showInactiveByDefault]);
-  const empty = Boolean(schedules.data && !schedules.data.length);
+  const empty = Boolean(schedules.data && !schedules.data.some((schedule) => !schedule.defaultKey));
   return (
     <div className="content-page secondary-page tasks-page">
       <PlanToast />
@@ -444,6 +444,9 @@ export function Scheduled({
           {!empty && <NewPlan onAsk={onAsk} />}
         </div>
       </header>
+      <p className="schedule-computer-note">
+        Scheduled tasks don't run while your computer is off or asleep.
+      </p>
       {schedules.error && (
         <LoadError
           what="schedules"
@@ -488,7 +491,7 @@ export function Scheduled({
         schedules.loading && <Pending label="Loading schedules…" />
       ) : (
         <>
-          {upcoming.length ? (
+          {upcoming.length > 0 && (
             <div className="schedule-list">
               {upcoming.map((schedule) => (
                 <ScheduleRow
@@ -496,25 +499,27 @@ export function Scheduled({
                   schedule={schedule}
                   activity={activity}
                   onAsk={onAsk}
-                  defaultOpen={upcoming.length === 1}
+                  defaultOpen={upcoming.length === 1 && !schedule.defaultKey}
                 />
               ))}
             </div>
-          ) : empty ? (
+          )}
+          {empty ? (
             <section className="schedule-empty" aria-labelledby="schedule-empty-title">
               <span className="schedule-empty-icon" aria-hidden="true">
-                <CalendarClock size={32} />
+                <CalendarClock size={18} />
               </span>
-              <h2 id="schedule-empty-title">Your first schedule</h2>
-              <p>
-                Set up a reminder, a regular summary or a check-in. Nod will help you work out what
-                to do and when.
-              </p>
+              <div className="schedule-empty-text">
+                <h2 id="schedule-empty-title">Create your first schedule</h2>
+                <p>
+                  Set up a reminder, a regular summary or a check-in. Nod will help you work out
+                  what to do and when.
+                </p>
+              </div>
               <NewPlan onAsk={onAsk} />
-              <span className="schedule-empty-note">Start with a conversation.</span>
             </section>
           ) : (
-            <p className="muted">No upcoming schedules.</p>
+            !upcoming.length && <p className="muted">No upcoming schedules.</p>
           )}
           {inactive.length > 0 && (
             <details className="schedule-inactive" ref={inactiveGroup} open={showInactiveByDefault}>
@@ -529,7 +534,7 @@ export function Scheduled({
                     schedule={schedule}
                     activity={activity}
                     onAsk={onAsk}
-                    defaultOpen={!upcoming.length && inactive.length === 1}
+                    defaultOpen={!upcoming.length && inactive.length === 1 && !schedule.defaultKey}
                   />
                 ))}
               </div>
