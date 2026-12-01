@@ -843,6 +843,7 @@ async function readAnswer(
     replyToMessageId: options.replyToMessageId,
     seenMessageId: options.seenMessageId,
     hasAttachments,
+    signal: arrival,
   });
 }
 

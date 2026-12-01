@@ -983,6 +983,8 @@ exec "$docker" "$@"
       names.workspace,
       image('workspace'),
       [
+        '--restart',
+        'unless-stopped',
         '--network',
         `nod-workspace-${identity}`,
         '--init',
@@ -1008,6 +1010,8 @@ exec "$docker" "$@"
     status('starting', 'Preparing your browser…', 'browser');
     await images.browser;
     await replaceContainer(runDocker, names.browser, image('browser'), [
+      '--restart',
+      'unless-stopped',
       '--network',
       `nod-browser-${identity}`,
       '--init',
