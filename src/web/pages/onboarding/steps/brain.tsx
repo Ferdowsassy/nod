@@ -17,6 +17,8 @@ import type { ModelConnection, ModelProvider, ModelsResponse } from '../../../..
 import { describeModelFailure } from '../../../../shared/model-quota';
 import type { Connection } from '../../../../shared/contracts';
 import { usePageData } from '../../../hooks/use-page-data';
+import { connectionUrl } from '../../../lib/connection-url';
+import { desktopLinksAvailable, openConnection } from '../../../lib/desktop';
 import { modelKeyError } from '../../../../shared/model-keys';
 import {
   modelProviderInfo,
@@ -106,6 +108,7 @@ function useConnect() {
   });
   const [checking, setChecking] = useState(false);
   const [keyError, setKeyError] = useState('');
+  const [approvingInN8n, setApprovingInN8n] = useState(false);
   const submitting = useRef(false);
   const data = models.data;
   const connections = data?.connections ?? [];
@@ -173,44 +176,59 @@ function useConnect() {
     }
   }
 
+  async function signInToN8n(address: string, popup: Window | null) {
+    const before = new Set(
+      (await api<Connection[]>('/api/apps')).filter(n8nAccount).map((app) => app.connectionId),
+    );
+    const started = await api<{ url: string }>('/api/apps/n8n/connect', {
+      method: 'POST',
+      body: JSON.stringify({ returnTo: 'onboarding' }),
+    });
+    const proposal = new URL(started.url, window.location.origin).searchParams.get('connect');
+    if (!proposal) throw new Error('Nod couldn’t start the n8n connection. Try again.');
+    const external = desktopLinksAvailable();
+    const result = await api<{ url?: string }>(`/api/apps/discovery/${proposal}/instance`, {
+      method: 'POST',
+      body: JSON.stringify({ instanceUrl: address, returnTo: external ? 'desktop' : 'window' }),
+    });
+    if (result.url) {
+      const url = connectionUrl(
+        result.url,
+        window.location.origin,
+        /^https?:\/\//i.test(address) ? address : `http://${address}`,
+      );
+      if (external) await openConnection(url);
+      else if (popup && !popup.closed) popup.location.href = url;
+      else window.open(url, '_blank', 'noopener');
+      setApprovingInN8n(true);
+      await waitForN8nApproval(proposal);
+    } else popup?.close();
+    const apps = await api<Connection[]>('/api/apps');
+    pageDataCache.update<Connection[]>('/api/apps', () => apps);
+    const after = apps.filter(n8nAccount);
+    const connectionId = (after.find((app) => !before.has(app.connectionId)) ?? after.at(-1))
+      ?.connectionId;
+    if (!connectionId) throw new Error('n8n didn’t finish connecting. Try again.');
+    return connectionId;
+  }
+
   async function connectGateway(input: {
     connectionId?: string;
     address?: string;
-    token?: string;
+    popup?: Window | null;
   }) {
-    if (submitting.current) return false;
+    if (submitting.current) return (input.popup?.close(), false);
     const address = input.address?.trim() ?? '';
-    const token = input.token?.trim() ?? '';
-    if (!input.connectionId && !address)
+    if (!input.connectionId && !address) {
+      input.popup?.close();
       return (setKeyError('Enter your n8n address first.'), false);
-    if (!input.connectionId && !token)
-      return (setKeyError('Paste your n8n MCP access token first.'), false);
+    }
     clearError();
     submitting.current = true;
     setChecking(true);
     try {
-      let connectionId = input.connectionId;
-      if (!connectionId) {
-        const before = new Set(
-          (await api<Connection[]>('/api/apps')).filter(n8nAccount).map((app) => app.connectionId),
-        );
-        const started = await api<{ url: string }>('/api/apps/n8n/connect', {
-          method: 'POST',
-          body: JSON.stringify({ returnTo: 'onboarding' }),
-        });
-        const proposal = new URL(started.url, window.location.origin).searchParams.get('connect');
-        if (!proposal) throw new Error('Nod couldn’t start the n8n connection. Try again.');
-        await api(`/api/apps/discovery/${proposal}/instance`, {
-          method: 'POST',
-          body: JSON.stringify({ instanceUrl: address, token, returnTo: 'onboarding' }),
-        });
-        const apps = await api<Connection[]>('/api/apps');
-        const after = apps.filter(n8nAccount);
-        connectionId = (after.find((app) => !before.has(app.connectionId)) ?? after.at(-1))
-          ?.connectionId;
-        if (!connectionId) throw new Error('n8n didn’t finish connecting. Try again.');
-        pageDataCache.update<Connection[]>('/api/apps', () => apps);
-      }
+      const connectionId = input.connectionId ?? (await signInToN8n(address, input.popup ?? null));
+      setApprovingInN8n(false);
       const result = await api<ModelsResponse>('/api/models/gateway', {
         method: 'POST',
         body: JSON.stringify({ connectionId }),
@@ -220,6 +238,7 @@ function useConnect() {
       setFresh(result.connections.filter((item) => item.provider === 'n8n-gateway').at(-1)?.id);
       return true;
     } catch (cause) {
+      input.popup?.close();
       setKeyError(
         cause instanceof ApiError
           ? errorMessage(cause)
@@ -230,6 +249,7 @@ function useConnect() {
       return false;
     } finally {
       submitting.current = false;
+      setApprovingInN8n(false);
       setChecking(false);
     }
   }
@@ -254,6 +274,7 @@ function useConnect() {
     clearError,
     save,
     connectGateway,
+    approvingInN8n,
     signIn,
     addAnother: () => {
       models.setError('');
@@ -267,6 +288,27 @@ function useConnect() {
     },
     keepCurrent: another && usable.length > 0 ? () => setAnother(false) : undefined,
   };
+}
+
+async function waitForN8nApproval(proposal: string) {
+  for (let check = 0; check < 240; check++) {
+    await new Promise((resolve) => window.setTimeout(resolve, 2500));
+    let status: { oauthStatus?: string | null; oauthError?: string };
+    try {
+      status = await api(`/api/apps/discovery/${encodeURIComponent(proposal)}`, {
+        cache: 'no-store',
+      });
+    } catch (cause) {
+      if (cause instanceof ApiError && [404, 410].includes(cause.status)) return;
+      throw cause;
+    }
+    if (status.oauthStatus === 'connected') return;
+    if (status.oauthStatus === 'cancelled')
+      throw new Error('The n8n sign-in was cancelled. Connect again to retry.');
+    if (status.oauthStatus === 'failed')
+      throw new Error(status.oauthError || 'The n8n sign-in failed. Connect again to retry.');
+  }
+  throw new Error('The n8n sign-in took too long. Connect again to retry.');
 }
 
 type Connect = ReturnType<typeof useConnect>;
@@ -521,7 +563,6 @@ function GatewayForm({ c }: { c: Connect }) {
   const apps = usePageData<Connection[]>('/api/apps');
   const accounts = (apps.data ?? []).filter(n8nAccount);
   const [address, setAddress] = useState('');
-  const [token, setToken] = useState('');
   const [chosen, setChosen] = useState('');
   const [other, setOther] = useState(false);
   const existing = accounts.length > 0 && !other;
@@ -534,9 +575,13 @@ function GatewayForm({ c }: { c: Connect }) {
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
-        void c
-          .connectGateway(existing ? { connectionId } : { address, token })
-          .then((saved) => saved && setToken(''));
+        if (existing) {
+          void c.connectGateway({ connectionId });
+          return;
+        }
+        const popup = desktopLinksAvailable() ? null : window.open('about:blank', '_blank');
+        if (popup) popup.opener = null;
+        void c.connectGateway({ address, popup });
       }}
     >
       {existing ? (
@@ -576,45 +621,30 @@ function GatewayForm({ c }: { c: Connect }) {
           <label className="ob-brain-label" htmlFor="ob-brain-n8n-url">
             Your n8n address
           </label>
-          <Input
-            id="ob-brain-n8n-url"
-            type="url"
-            autoComplete="off"
-            spellCheck={false}
-            maxLength={2048}
-            placeholder="https://you.app.n8n.cloud"
-            autoFocus
-            value={address}
-            disabled={c.checking}
-            aria-invalid={!!c.keyError}
-            data-analytics-private
-            onChange={(event) => {
-              setAddress(event.target.value);
-              c.clearError();
-            }}
-          />
-          <label className="ob-brain-label" htmlFor="ob-brain-n8n-token">
-            MCP access token
-          </label>
           <div className="ob-brain-row">
             <Input
-              id="ob-brain-n8n-token"
-              type="password"
+              id="ob-brain-n8n-url"
+              type="url"
               autoComplete="off"
               spellCheck={false}
-              maxLength={8192}
-              value={token}
+              maxLength={2048}
+              placeholder="https://you.app.n8n.cloud"
+              autoFocus
+              value={address}
               disabled={c.checking}
+              aria-invalid={!!c.keyError}
               data-analytics-private
               onChange={(event) => {
-                setToken(event.target.value);
+                setAddress(event.target.value);
                 c.clearError();
               }}
             />
             <ConnectButton checking={c.checking} />
           </div>
           <p className="ob-brain-note">
-            In n8n, open Settings, then Instance-level MCP, and copy the access token.
+            {c.approvingInN8n
+              ? 'Approve the connection in the n8n window, then come back here.'
+              : 'You’ll sign in to n8n and approve access, including Gateway credits.'}
           </p>
         </>
       )}
