@@ -432,6 +432,7 @@ if (process.env.WORKSPACE_CONTAINER) {
             dataRoot: profile,
             resourcesPath: engine,
             database,
+            finishRuntime,
             onMoved: () => moved++,
             onStatus: (value) => console.log(value.message),
           },
