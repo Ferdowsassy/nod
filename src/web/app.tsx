@@ -23,6 +23,7 @@ import { DesktopToolbar } from './components/desktop-toolbar';
 import { ComputerNotice } from './components/computer-notice';
 import { DesktopUpdateToast } from './components/desktop-update-toast';
 import { SidebarToggle } from './components/sidebar-toggle';
+import { FeedbackDialog } from './components/feedback';
 import { createFeedbackCapture } from './lib/feedback-capture';
 import { navigate, replaceNavigation, sidebarItems, subscribeNavigation } from './lib/navigation';
 import { appPagePath, preparedWorkId } from '../shared/app-links';
@@ -50,9 +51,6 @@ const Onboarding = lazy(() =>
 );
 const AccountSettings = lazy(() =>
   import('./components/account-settings').then((m) => ({ default: m.AccountSettings })),
-);
-const FeedbackDialog = lazy(() =>
-  import('./components/feedback').then((m) => ({ default: m.FeedbackDialog })),
 );
 const SurveyCard = lazy(() =>
   import('./components/survey-card').then((m) => ({ default: m.SurveyCard })),

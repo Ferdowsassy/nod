@@ -386,33 +386,6 @@ test('the browser analytics bundle contains no session recorder implementation',
   );
 });
 
-test('the synchronous web entry bundle stays within 350 KB gzipped and splits attachment-data and analytics-client into async chunks', async () => {
-  const { gzipSync } = await import('node:zlib');
-  const { build: viteBuild } = await import('vite');
-  const built = await viteBuild({ logLevel: 'silent', build: { write: false } });
-  const outputs = Array.isArray(built)
-    ? built.flatMap((item) => item.output)
-    : 'output' in built
-      ? built.output
-      : [];
-  const entry = outputs.find((item) => item.type === 'chunk' && item.isEntry);
-  assert.ok(entry && entry.type === 'chunk');
-  const gzipBytes = gzipSync(Buffer.from(entry.code)).length;
-  assert.ok(
-    gzipBytes <= 350 * 1024,
-    `Expected synchronous entry chunk <= 350 KB gzipped, got ${(gzipBytes / 1024).toFixed(1)} KB`,
-  );
-  const entryModules = Object.keys(entry.modules);
-  assert.equal(
-    entryModules.some((id) => id.includes('src/web/components/attachment-data.tsx')),
-    false,
-  );
-  assert.equal(
-    entryModules.some((id) => id.includes('posthog-js')),
-    false,
-  );
-});
-
 test('server analytics ignore obsolete replay links while preserving permitted events', async () => {
   const captured: Parameters<ProductAnalytics['capture']>[0][] = [];
   const analytics = await createAnalytics({

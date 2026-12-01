@@ -1,12 +1,9 @@
-import { Component, createRef, lazy, Suspense, type ReactNode } from 'react';
+import { Component, createRef, type ReactNode } from 'react';
 import { useSession } from '../hooks/use-session';
 import { desktopRendererReady } from '../lib/desktop';
 import { captureAnalytics } from '../lib/analytics';
 import { recordFeedbackError } from '../lib/feedback-errors';
-
-const FeedbackDialog = lazy(() =>
-  import('./feedback').then((m) => ({ default: m.FeedbackDialog })),
-);
+import { FeedbackDialog } from './feedback';
 
 class AppBoundary extends Component<
   { children: ReactNode; ownerId: string | null },
@@ -43,16 +40,12 @@ class AppBoundary extends Component<
               >
                 Report bug
               </button>
-              {this.state.feedbackOpen && (
-                <Suspense fallback={null}>
-                  <FeedbackDialog
-                    ownerId={this.props.ownerId}
-                    open={this.state.feedbackOpen}
-                    onOpenChange={(feedbackOpen) => this.setState({ feedbackOpen })}
-                    returnFocus={() => this.feedbackTrigger.current}
-                  />
-                </Suspense>
-              )}
+              <FeedbackDialog
+                ownerId={this.props.ownerId}
+                open={this.state.feedbackOpen}
+                onOpenChange={(feedbackOpen) => this.setState({ feedbackOpen })}
+                returnFocus={() => this.feedbackTrigger.current}
+              />
             </>
           )}
         </main>
