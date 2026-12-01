@@ -6451,6 +6451,191 @@ test('Pi compacts at its threshold with the lowest supported summary effort', as
   assert.ok(answered > compactions[0]);
 });
 
+test('Pi bounds compaction summary output for reasoning-only OpenAI models', async (t) => {
+  const { createServer } = await import('node:http');
+  const { openAIModels } = await import('../src/providers/pi/model-catalog.ts');
+  const event = (type: string, payload: object) =>
+    `event: ${type}\ndata: ${JSON.stringify({ type, ...payload })}\n\n`;
+  type ResponsesBody = {
+    model: string;
+    input: unknown[];
+    max_output_tokens?: number;
+    reasoning?: { effort?: string; summary?: string };
+  };
+  const bodies: ResponsesBody[] = [];
+  const summary = (body: ResponsesBody) =>
+    JSON.stringify(body.input).includes('<conversation>') ||
+    JSON.stringify(body.input).includes('## Original Request');
+  let agentRequests = 0;
+  const server = createServer((request, response) => {
+    const parts: Buffer[] = [];
+    request.on('data', (part) => parts.push(part));
+    request.on('end', () => {
+      const body = JSON.parse(Buffer.concat(parts).toString()) as ResponsesBody;
+      bodies.push(body);
+      const step = summary(body) ? 0 : ++agentRequests;
+      const responseId = `resp_${bodies.length}`;
+      const inputTokens = [50, 1000, 2000, 257_000, 257_200][step] ?? 1000;
+      const doneItem =
+        step === 3
+          ? {
+              id: `fc_${bodies.length}`,
+              call_id: 'inspect-once',
+              type: 'function_call',
+              name: 'inspect_fixture',
+              arguments: '{}',
+              status: 'completed',
+            }
+          : {
+              id: `msg_${bodies.length}`,
+              type: 'message',
+              role: 'assistant',
+              status: 'completed',
+              content: [
+                {
+                  type: 'output_text',
+                  text: step ? `Synthetic answer ${step}` : 'Synthetic summary',
+                },
+              ],
+            };
+      const stream =
+        step === 3
+          ? event('response.created', { response: { id: responseId } }) +
+            event('response.output_item.added', {
+              output_index: 0,
+              item: { ...doneItem, arguments: '', status: 'in_progress' },
+            }) +
+            event('response.function_call_arguments.done', {
+              output_index: 0,
+              arguments: '{}',
+            }) +
+            event('response.output_item.done', { output_index: 0, item: doneItem }) +
+            event('response.completed', {
+              response: {
+                id: responseId,
+                status: 'completed',
+                output: [doneItem],
+                usage: {
+                  input_tokens: inputTokens,
+                  output_tokens: 2,
+                  total_tokens: inputTokens + 2,
+                },
+              },
+            })
+          : event('response.created', { response: { id: responseId } }) +
+            event('response.output_item.added', {
+              output_index: 0,
+              item: {
+                id: doneItem.id,
+                type: 'message',
+                role: 'assistant',
+                status: 'in_progress',
+                content: [],
+              },
+            }) +
+            event('response.output_text.delta', {
+              output_index: 0,
+              delta: step ? `Synthetic answer ${step}` : 'Synthetic summary',
+            }) +
+            event('response.output_item.done', { output_index: 0, item: doneItem }) +
+            event('response.completed', {
+              response: {
+                id: responseId,
+                status: 'completed',
+                output: [doneItem],
+                usage: {
+                  input_tokens: inputTokens,
+                  output_tokens: 2,
+                  total_tokens: inputTokens + 2,
+                },
+              },
+            });
+      response.writeHead(200, { 'content-type': 'text/event-stream' });
+      response.end(stream);
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  const url = `http://127.0.0.1:${(server.address() as import('node:net').AddressInfo).port}/v1`;
+  const sol = openAIModels().find((model) => model.id === 'gpt-6.2-sol');
+  assert.ok(sol);
+  const access: ModelAccess = {
+    provider: 'openai',
+    method: 'api_key',
+    effort: 'medium',
+    read: async () => ({ type: 'api_key', key: 'fixture-openai-key' }),
+    definition: {
+      choice: {
+        id: sol.id,
+        name: sol.name,
+        efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+        images: true,
+        contextWindow: sol.contextWindow,
+      },
+      spec: {
+        ...JSON.parse(JSON.stringify(sol)),
+        baseUrl: url,
+      },
+    },
+  };
+  const directory = await mkdtemp(join(tmpdir(), 'nod-pi-sol-compaction-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const agent = createPiAgent({
+    provider: 'openai',
+    sessionRoot: directory,
+    resolve: async () => access,
+  });
+  t.after(() => agent.dispose());
+  const execution = fakeExecution(randomUUID());
+  const events: import('../src/ports/agent.ts').AgentEvent[] = [];
+  const open = () =>
+    agent.open({
+      ...execution,
+      restricted: true,
+      systemPrompt: 'Synthetic instructions',
+      workspace: recordingWorkspace().workspace,
+      runTool: async (_name, _params, run) => run(),
+      tools: [
+        {
+          name: 'inspect_fixture',
+          description: 'Inspect the synthetic fixture.',
+          parameters: Type.Object({}),
+          execute: async () => ({ content: [{ type: 'text', text: 'Inspected.' }] }),
+        },
+      ],
+      shouldStop: () => false,
+      onEvent: (event) => events.push(event),
+    });
+  for (const text of [
+    `Older synthetic history: ${'filler words '.repeat(30_000)}`,
+    `Recent synthetic history: ${'filler words '.repeat(30_000)}`,
+    'Inspect the fixture.',
+  ]) {
+    const session = await open();
+    await session.prompt(text, []);
+    await session.dispose();
+  }
+
+  assert.deepEqual(bodies.map(summary), [false, false, false, true, false]);
+  const summaryBody = bodies.find(summary)!;
+  const answered = events.findIndex(
+    (event) => event.type === 'final' && event.text === 'Synthetic answer 4',
+  );
+  const compactions = events.flatMap((event, index) =>
+    event.type === 'provider_usage' && event.usage.operation === 'compaction' ? [index] : [],
+  );
+  assert.equal(compactions.length, 1);
+  assert.ok(answered > compactions[0]);
+  const reasoningEnabled =
+    summaryBody.reasoning !== undefined && summaryBody.reasoning.effort !== 'none';
+  const boundedOutput =
+    typeof summaryBody.max_output_tokens === 'number' && summaryBody.max_output_tokens <= 8_192;
+  assert.ok(
+    !reasoningEnabled || boundedOutput,
+    `Expected compaction on ${sol.id} to disable reasoning or bound max_output_tokens (got model=${summaryBody.model}, reasoning=${JSON.stringify(summaryBody.reasoning)}, max_output_tokens=${summaryBody.max_output_tokens})`,
+  );
+});
+
 async function contextRecoveryServer(
   toolCalls = 0,
   callsPerStep = 1,
