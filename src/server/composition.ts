@@ -3184,7 +3184,6 @@ async function initializeApplication(
             : undefined;
         const verdict = await trust.check(turn, action, resolved ?? args, options.signal);
         const work = !verdict.confirm && verdict.basis.kind === 'read' ? readWork : 'action';
-        integrations.serviceWait(work, action);
         const prepared = resolved ?? (await prepare());
         let connected = http;
         let targetBinding: string | undefined;
@@ -3338,7 +3337,11 @@ async function initializeApplication(
           allowed: !verdict.confirm,
           admit: options.admit,
           signal: options.signal,
+          beforeProposal: () => {
+            integrations.serviceWait(work, action);
+          },
           validate: async (client) => {
+            integrations.serviceWait(work, action);
             if (verifiedInstructionRevision)
               await validateInstructionRevision(client, ownerId, verifiedInstructionRevision);
             if (

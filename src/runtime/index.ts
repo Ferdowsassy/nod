@@ -697,7 +697,7 @@ export function createAgentRuntime(dependencies: {
           !taskHandoffTools.has(name)
         )
           throw new Error(
-            'A background task is already running this work in its own session. Do not duplicate it in chat: start another task with task start if the owner sent a separate request that needs tools, use send_message or ask_user only if another request needs an immediate reply, or end the turn.',
+            'A background task is already running this work in its own session. Do not duplicate it in chat: start another task with task start if the owner sent a separate request that needs work or research tools, use send_message or ask_user only if another request needs an immediate reply, or end the turn.',
           );
         const id = randomUUID();
         const started = performance.now();
@@ -1041,8 +1041,6 @@ export function createAgentRuntime(dependencies: {
               ...(name === 'send_message' || name === 'react_to_message' ? { early: true } : {}),
               execute: async (params, options) => {
                 assertActive();
-                if (browserTools.has(name)) await take();
-                assertActive();
                 const admitted = deferred || orderedTools.has(name) ? admission() : undefined;
                 const run = () =>
                   guard(
@@ -1083,6 +1081,10 @@ export function createAgentRuntime(dependencies: {
                         throw new Error(
                           `Invalid ${name} arguments${error ? ` at ${error.path || '/'}: ${error.message}` : ''}.`,
                         );
+                      }
+                      if (browserTools.has(name)) {
+                        await take();
+                        assertActive();
                       }
                       return execute(params);
                     },

@@ -379,6 +379,7 @@ export async function createApprovals(
       signal?: AbortSignal;
       sourceMessageId?: string | null;
       admit?: (asks: boolean, read?: boolean) => Promise<void>;
+      beforeProposal?: () => void | Promise<void>;
       validate?: (client: PoolClient) => Promise<void>;
       expectedRevision?: number;
       basis?: TrustBasis;
@@ -732,6 +733,7 @@ export async function createApprovals(
           { notRun: true },
         );
       }
+      await options.beforeProposal?.();
       if (existing.repeatedScope && !needsConfirmation) {
         needsConfirmation = true;
       }
@@ -743,6 +745,7 @@ export async function createApprovals(
           if (existing.cached) return existing.result;
           return { [appConfirmation]: existing.question as string };
         }
+        await options.beforeProposal?.();
         if (options.prepareConfirmation)
           details = JSON.stringify({
             ...(details ? JSON.parse(details) : {}),
