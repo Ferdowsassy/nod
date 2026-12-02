@@ -115,7 +115,7 @@ export function createHistorySearch({
          FROM messages m CROSS JOIN terms WHERE ${where('m', 'm.text')} AND m.hidden_at IS NULL${kept('m')}),
        corpus_size AS (
          SELECT CASE WHEN (SELECT count(*) FROM (SELECT DISTINCT lexeme FROM unnest(tsvector_to_array(to_tsvector('english',coalesce($2,'')))) lexeme) lex)>1
-           THEN (SELECT count(*)::float8 FROM messages m CROSS JOIN terms WHERE ${scope('m')} AND m.hidden_at IS NULL)
+           THEN (SELECT count(*)::float8 FROM messages m CROSS JOIN terms WHERE ${scope('m')} AND m.hidden_at IS NULL${kept('m')})
            ELSE 1::float8 END AS n),
        weights AS (
          SELECT w,ln(1+((SELECT n FROM corpus_size)-count(*)+0.5)/(count(*)+0.5)) AS idf

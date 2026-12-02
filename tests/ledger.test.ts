@@ -790,6 +790,12 @@ test(
               false,
             );
           }
+          assert.ok(
+            executedPlans.some((nodes) =>
+              nodes.some((n) => n['Index Name'] === 'messages_text_search'),
+            ),
+            'history search should read messages through the messages_text_search GIN index',
+          );
         },
       );
     } finally {

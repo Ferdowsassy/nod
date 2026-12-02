@@ -2449,8 +2449,16 @@ export async function createIntegrations(pool: Pool, options: IntegrationOptions
       draining = false;
     }
   }
+  async function pruneEvents() {
+    await pool.query(
+      `DELETE FROM integration_events WHERE owner_id=$1 AND state IN ('delivered','discarded')
+        AND created_at<now()-interval '30 days'`,
+      [configuredOwner],
+    );
+  }
   const timer = setInterval(() => {
     void background(drain)?.catch(() => {});
+    void background(pruneEvents)?.catch(() => {});
     void background(syncWatches)?.catch(() => {});
     void background(() => pollInboxes())?.catch(() => {});
     void background(() => pollActivityChanges())?.catch(() => {});
