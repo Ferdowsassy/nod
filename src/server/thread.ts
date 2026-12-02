@@ -1969,6 +1969,10 @@ export async function reconcileQueuedTurns() {
        AND NOT EXISTS (
          SELECT 1 FROM turns r WHERE r.owner_id=$1 AND r.thread_id=u.thread_id
            AND r.session_id=u.session_id AND r.status='running'
+       )
+       AND NOT EXISTS (
+         SELECT 1 FROM turns d WHERE d.owner_id=$1 AND d.session_id=u.session_id
+           AND d.status='queued' AND d.start_after>now()
        )`,
     [ownerId],
   );
