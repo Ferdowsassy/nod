@@ -36,7 +36,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { createServer } from 'node:net';
-import { homedir, release, uptime } from 'node:os';
+import { homedir, uptime } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
@@ -1833,7 +1833,7 @@ async function captureNativeAnalytics({
                 : process.platform === 'linux'
                   ? 'Linux'
                   : process.platform,
-          $os_version: release(),
+          $os_version: process.getSystemVersion(),
           app_version: app.getVersion(),
           ...properties,
           route,

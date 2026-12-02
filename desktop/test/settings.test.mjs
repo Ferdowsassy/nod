@@ -787,7 +787,6 @@ async function runningDesktop(
     pathToFileURL,
     homedir,
     uptime: () => 7200,
-    release: () => '24.0.0',
     mkdir,
     appendFile: appendDiagnostic,
     readFile: (file, ...args) =>
@@ -5744,7 +5743,7 @@ test('verified server connections use the desktop ID and require both sharing ga
                 : process.platform === 'linux'
                   ? 'Linux'
                   : process.platform,
-          $os_version: '24.0.0',
+          $os_version: '0.0.0',
           app_version: '0.1.17',
           route: '/server',
           $current_url: 'https://app.example/server',
