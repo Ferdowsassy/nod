@@ -280,6 +280,7 @@ export async function initializeIntegrationSchema(pool: Pool) {
       ON CONFLICT DO NOTHING;
     ALTER TABLE integration_events ADD COLUMN IF NOT EXISTS poll_connection_id uuid;
     CREATE INDEX IF NOT EXISTS integration_events_pending ON integration_events(provider_id,owner_id,created_at) WHERE state IN ('queued','processing');
+    CREATE INDEX IF NOT EXISTS integration_events_terminal ON integration_events(owner_id,created_at) WHERE state IN ('delivered','discarded');
     CREATE INDEX IF NOT EXISTS integration_events_account_slug ON integration_events(owner_id,account_id,slug);
   `);
 }
@@ -2449,10 +2450,17 @@ export async function createIntegrations(pool: Pool, options: IntegrationOptions
       draining = false;
     }
   }
+  let lastPruneAt = 0;
   async function pruneEvents() {
+    if (Date.now() - lastPruneAt < 3_600_000) return;
+    lastPruneAt = Date.now();
     await pool.query(
-      `DELETE FROM integration_events WHERE owner_id=$1 AND state IN ('delivered','discarded')
-        AND created_at<now()-interval '30 days'`,
+      `DELETE FROM integration_events WHERE id IN (
+         SELECT id FROM integration_events
+         WHERE owner_id=$1 AND state IN ('delivered','discarded')
+           AND created_at<now()-interval '30 days'
+         LIMIT 1000
+       )`,
       [configuredOwner],
     );
   }
