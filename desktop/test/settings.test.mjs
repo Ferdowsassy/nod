@@ -5665,6 +5665,7 @@ test('verified server connections use the desktop ID and require both sharing ga
         {
           initialState: 'fresh',
           packaged: true,
+          platform: 'darwin',
           buildMetadata: { release: true },
           version: '0.1.17',
           prepareRuntime: () => assert.fail('A remote client must not prepare a local runtime.'),
@@ -5735,14 +5736,7 @@ test('verified server connections use the desktop ID and require both sharing ga
           surface: 'desktop',
           $lib: 'nod-desktop',
           $device_type: 'Desktop',
-          $os:
-            process.platform === 'darwin'
-              ? 'Mac OS X'
-              : process.platform === 'win32'
-                ? 'Windows'
-                : process.platform === 'linux'
-                  ? 'Linux'
-                  : process.platform,
+          $os: 'Mac OS X',
           $os_version: '0.0.0',
           app_version: '0.1.17',
           route: '/server',
@@ -5791,6 +5785,7 @@ test('server consent changes during native capture suppress a verified connectio
         {
           initialState: 'fresh',
           packaged: true,
+          platform: 'darwin',
           buildMetadata: { release: true },
           version: '0.1.17',
           prepareRuntime: () => assert.fail('A remote client must not prepare a local runtime.'),
