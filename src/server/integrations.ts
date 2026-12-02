@@ -2453,16 +2453,23 @@ export async function createIntegrations(pool: Pool, options: IntegrationOptions
   let lastPruneAt = 0;
   async function pruneEvents() {
     if (Date.now() - lastPruneAt < 3_600_000) return;
-    lastPruneAt = Date.now();
-    await pool.query(
-      `DELETE FROM integration_events WHERE id IN (
-         SELECT id FROM integration_events
+    try {
+      await pool.query(
+        `DELETE FROM integration_events
          WHERE owner_id=$1 AND state IN ('delivered','discarded')
            AND created_at<now()-interval '30 days'
-         LIMIT 1000
-       )`,
-      [configuredOwner],
-    );
+           AND id IN (
+             SELECT id FROM integration_events
+             WHERE owner_id=$1 AND state IN ('delivered','discarded')
+               AND created_at<now()-interval '30 days'
+             LIMIT 1000
+           )`,
+        [configuredOwner],
+      );
+      lastPruneAt = Date.now();
+    } catch {
+      lastPruneAt = Date.now() - 3_600_000 + 60_000;
+    }
   }
   const timer = setInterval(() => {
     void background(drain)?.catch(() => {});
