@@ -1211,9 +1211,15 @@ test('analytics reject the old provider field instead of accepting two contracts
   }
 });
 
-test('deferred analytics client loading flushes cold-load pageviews and early events while dropping opted-out buffers', async () => {
+test('deferred analytics client loading flushes cold-load events, drops opted-out buffers on re-enable, and drops stale-account buffers at flush', async () => {
   const cwd = process.cwd();
-  for (const mode of ['flush', 'opt_out_before_load', 'account_switch_before_load'] as const) {
+  for (const mode of [
+    'flush',
+    'opt_out_before_load',
+    'account_switch_before_load',
+    'opt_out_then_reenable',
+    'account_switch_same_identity',
+  ] as const) {
     const result = await runProcess(
       process.execPath,
       [
@@ -1280,6 +1286,19 @@ test('deferred analytics client loading flushes cold-load pageviews and early ev
               { enabled: true, distinctId: 'local:owner-two', environment: 'development' },
               'web',
             );
+          }
+          if (${JSON.stringify(mode)} === 'opt_out_then_reenable') {
+            configureAnalytics(
+              { enabled: false, distinctId: null, environment: 'development' },
+              'web',
+            );
+            configureAnalytics(
+              { enabled: true, distinctId: 'local:owner-one', environment: 'development' },
+              'web',
+            );
+          }
+          if (${JSON.stringify(mode)} === 'account_switch_same_identity') {
+            setRequestAccount('owner-two');
           }
           setAnalyticsClient(client);
           if (${JSON.stringify(mode)} === 'flush') {
