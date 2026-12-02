@@ -47,8 +47,8 @@ function resolveLocal(fromFile, specifier) {
   return null;
 }
 
-function isProcessNode(node, source) {
-  if (ts.isIdentifier(node) && node.text === 'process') return true;
+function isProcessNode(node, source, aliases) {
+  if (ts.isIdentifier(node) && (node.text === 'process' || aliases.has(node.text))) return true;
   if (
     ts.isPropertyAccessExpression(node) &&
     ts.isIdentifier(node.expression) &&
@@ -59,11 +59,11 @@ function isProcessNode(node, source) {
   return node.getText(source) === 'globalThis.process';
 }
 
-function readsProcessEnv(node, source) {
+function readsProcessEnv(node, source, aliases) {
   if (
     ts.isPropertyAccessExpression(node) &&
     node.name.text === 'env' &&
-    isProcessNode(node.expression, source)
+    isProcessNode(node.expression, source, aliases)
   )
     return true;
   if (
@@ -71,14 +71,14 @@ function readsProcessEnv(node, source) {
     node.argumentExpression &&
     ts.isStringLiteralLike(node.argumentExpression) &&
     node.argumentExpression.text === 'env' &&
-    isProcessNode(node.expression, source)
+    isProcessNode(node.expression, source, aliases)
   )
     return true;
   if (
     ts.isVariableDeclaration(node) &&
     ts.isObjectBindingPattern(node.name) &&
     node.initializer &&
-    isProcessNode(node.initializer, source) &&
+    isProcessNode(node.initializer, source, aliases) &&
     node.name.elements.some((el) => (el.propertyName ?? el.name).getText(source) === 'env')
   )
     return true;
@@ -93,6 +93,51 @@ function readsProcessEnv(node, source) {
     )
   )
     return true;
+  return false;
+}
+
+function processImportAliases(source) {
+  const aliases = new Set();
+  for (const statement of source.statements) {
+    if (
+      ts.isImportDeclaration(statement) &&
+      ts.isStringLiteralLike(statement.moduleSpecifier) &&
+      (statement.moduleSpecifier.text === 'node:process' ||
+        statement.moduleSpecifier.text === 'process')
+    ) {
+      const clause = statement.importClause;
+      if (clause?.name) aliases.add(clause.name.text);
+      if (clause?.namedBindings && ts.isNamespaceImport(clause.namedBindings))
+        aliases.add(clause.namedBindings.name.text);
+    }
+  }
+  return aliases;
+}
+
+function importIsTypeOnly(node) {
+  if (ts.isImportDeclaration(node)) {
+    const clause = node.importClause;
+    if (!clause) return false;
+    if (clause.isTypeOnly) return true;
+    if (clause.name) return false;
+    const bindings = clause.namedBindings;
+    return Boolean(
+      bindings &&
+      ts.isNamedImports(bindings) &&
+      bindings.elements.length &&
+      bindings.elements.every((el) => el.isTypeOnly),
+    );
+  }
+  if (ts.isExportDeclaration(node)) {
+    if (node.isTypeOnly) return true;
+    const clause = node.exportClause;
+    return Boolean(
+      clause &&
+      ts.isNamedExports(clause) &&
+      clause.elements.length &&
+      clause.elements.every((el) => el.isTypeOnly),
+    );
+  }
   return false;
 }
 
@@ -121,6 +166,7 @@ for (const file of [...srcFiles, ...desktopFiles]) {
   );
   const problem = (message) => failures.push(`${name}: ${message}`);
   const runtimeEdges = new Set();
+  const processAliases = processImportAliases(source);
 
   function inspect(node) {
     const specifier =
@@ -132,10 +178,7 @@ for (const file of [...srcFiles, ...desktopFiles]) {
     const literal = specifier || dynamic;
     if (literal && ts.isStringLiteralLike(literal)) {
       const dependency = literal.text;
-      const isTypeOnly = Boolean(
-        (ts.isImportDeclaration(node) && node.importClause?.isTypeOnly) ||
-        (ts.isExportDeclaration(node) && node.isTypeOnly),
-      );
+      const isTypeOnly = importIsTypeOnly(node);
       if (vendor.test(dependency) && layer !== 'providers')
         problem(`Vendor dependency ${dependency} belongs in providers.`);
       if (
@@ -197,7 +240,7 @@ for (const file of [...srcFiles, ...desktopFiles]) {
       }
     }
     if (
-      readsProcessEnv(node, source) &&
+      readsProcessEnv(node, source, processAliases) &&
       ['runtime', 'ports', 'shared', 'web', 'desktop/ui'].includes(layer)
     )
       problem('Environment configuration belongs in server composition.');
@@ -238,6 +281,8 @@ function strongConnect(node) {
     } while (member !== node);
     if (scc.length > 1)
       failures.push(`Runtime circular dependency: ${scc.reverse().join(' <-> ')}`);
+    else if ((runtimeGraph.get(node) ?? []).includes(node))
+      failures.push(`Runtime circular dependency: ${node} <-> ${node}`);
   }
 }
 
