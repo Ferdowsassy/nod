@@ -5734,6 +5734,17 @@ test('verified server connections use the desktop ID and require both sharing ga
           analytics_schema: posthogHost.schemaVersion,
           environment: 'production',
           surface: 'desktop',
+          $lib: 'nod-desktop',
+          $device_type: 'Desktop',
+          $os:
+            process.platform === 'darwin'
+              ? 'Mac OS X'
+              : process.platform === 'win32'
+                ? 'Windows'
+                : process.platform === 'linux'
+                  ? 'Linux'
+                  : process.platform,
+          $os_version: '24.0.0',
           app_version: '0.1.17',
           route: '/server',
           $current_url: 'https://app.example/server',
