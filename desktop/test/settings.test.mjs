@@ -13373,6 +13373,8 @@ test('runtime wake monitor tolerates a transient thaw failure and recovers an un
   let checks = 0;
   let recoveries = 0;
   let outcomes = [];
+  let recoveryError;
+  const reported = [];
   const stop = lifecycleModule.startRuntimeWakeMonitor({
     powerMonitor,
     retryDelayMs: 500,
@@ -13384,7 +13386,9 @@ test('runtime wake monitor tolerates a transient thaw failure and recovers an un
     },
     recover: async () => {
       recoveries++;
+      if (recoveryError) throw recoveryError;
     },
+    onError: (error) => reported.push(error),
   });
   t.after(stop);
   const settle = async () => {
@@ -13414,11 +13418,38 @@ test('runtime wake monitor tolerates a transient thaw failure and recovers an un
   await settle();
   assert.equal(checks, 4);
   assert.equal(recoveries, 1);
+  assert.deepEqual(reported, []);
 
-  stop();
+  const stopFailure = new Error('The previous Nod process has not stopped.');
+  recoveryError = stopFailure;
   outcomes = [new Error('ETIMEDOUT'), new Error('ETIMEDOUT')];
   powerMonitor.emit('resume');
   await settle();
-  assert.equal(checks, 4);
-  assert.equal(recoveries, 1);
+  t.mock.timers.tick(500);
+  await settle();
+  assert.equal(recoveries, 2);
+  assert.deepEqual(reported, [stopFailure]);
+  recoveryError = undefined;
+  outcomes = [undefined];
+  powerMonitor.emit('resume');
+  await settle();
+  assert.equal(checks, 7);
+  assert.equal(recoveries, 2);
+  assert.deepEqual(reported, [stopFailure]);
+
+  outcomes = [new Error('ETIMEDOUT'), undefined];
+  powerMonitor.emit('resume');
+  await settle();
+  assert.equal(checks, 8);
+  stop();
+  t.mock.timers.tick(500);
+  await settle();
+  assert.equal(checks, 8);
+  assert.equal(recoveries, 2);
+
+  outcomes = [new Error('ETIMEDOUT'), new Error('ETIMEDOUT')];
+  powerMonitor.emit('resume');
+  await settle();
+  assert.equal(checks, 8);
+  assert.equal(recoveries, 2);
 });

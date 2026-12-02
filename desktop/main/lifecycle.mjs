@@ -258,6 +258,7 @@ export function startRuntimeWakeMonitor({
   active,
   checkHealth,
   recover,
+  onError,
   retryDelayMs = 1_000,
 }) {
   let stopped = false;
@@ -268,6 +269,7 @@ export function startRuntimeWakeMonitor({
 
   const delay = (ms, signal) =>
     new Promise((resolve) => {
+      if (signal.aborted) return resolve(false);
       const onAbort = () => {
         clearTimeout(retryTimer);
         retryTimer = undefined;
@@ -305,7 +307,8 @@ export function startRuntimeWakeMonitor({
       if (!stopped && !controller.signal.aborted && active()) {
         await recover(lastError);
       }
-    } catch {
+    } catch (error) {
+      if (!stopped && !controller.signal.aborted) onError?.(error);
     } finally {
       if (currentController === controller) currentController = undefined;
       checking = false;

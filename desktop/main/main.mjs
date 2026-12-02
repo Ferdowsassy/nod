@@ -3908,11 +3908,7 @@ else {
       stopWakeMonitor = startRuntimeWakeMonitor({
         powerMonitor,
         active: () =>
-          Boolean(engine) &&
-          enginePreferencesReady &&
-          !closingEngine &&
-          !quitting &&
-          !remoteConnection,
+          Boolean(engine) && engineReady && !closingEngine && !quitting && !remoteConnection,
         checkHealth: async (signal) => {
           const response = await engineRequest('/api/health', {
             signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
@@ -3929,12 +3925,26 @@ else {
             `Local engine did not respond after sleep (${error?.message || 'health_failed'}). Restarting.`,
             { event: 'wake_recovery' },
           ).catch(() => {});
-          await stopEngine();
+          try {
+            await stopEngine();
+          } catch (stopError) {
+            void writeDiagnostic(
+              `Local engine could not stop after sleep (${stopError?.message || 'stop_failed'}). Restart skipped.`,
+              { event: 'wake_recovery', error: stopError },
+            ).catch(() => {});
+            return;
+          }
           if (quitting || remoteConnection) return;
           await prepare({ retry: true });
           if (status.phase === 'error') {
             if (!openWindow()) showSettings('general', true);
           } else if (shown) showEngine({ focus: false });
+        },
+        onError: (error) => {
+          void writeDiagnostic(
+            `Local engine wake check failed (${error?.message || 'wake_failed'}).`,
+            { event: 'wake_recovery', error },
+          ).catch(() => {});
         },
       });
       configureAppSession();
