@@ -367,6 +367,7 @@ const pendingCaptures: {
   generation: number;
   account: number | undefined;
   event: string;
+  timestamp: number;
   properties?: Record<string, unknown>;
 }[] = [];
 let nativeOpeningQueue: Promise<unknown> = Promise.resolve();
@@ -704,17 +705,7 @@ function applyConfiguration(
   }
   if (next.surveys && (firstInit || changed || surveysChanged)) posthog.reloadFeatureFlags();
   captureAppOpened(window.location.pathname);
-  if (pendingCaptures.length) {
-    const queued = pendingCaptures.splice(0);
-    const currentAccount = requestAccountVersion();
-    for (const item of queued) {
-      if (item.generation === generation && item.account === currentAccount) {
-        try {
-          posthog.capture(item.event, item.properties);
-        } catch {}
-      }
-    }
-  }
+  flushPending(false);
 }
 
 function sendOrBuffer(event: string, properties?: Record<string, unknown>) {
@@ -726,9 +717,61 @@ function sendOrBuffer(event: string, properties?: Record<string, unknown>) {
       generation,
       account: requestAccountVersion(),
       event,
+      timestamp: Date.now(),
       properties,
     });
   }
+}
+
+function flushPending(instant: boolean) {
+  if (!pendingCaptures.length) return;
+  const queued = pendingCaptures.splice(0);
+  const currentAccount = requestAccountVersion();
+  const items = queued.filter(
+    (item) => item.generation === generation && item.account === currentAccount,
+  );
+  if (!items.length) return;
+  if (posthog && initialized) {
+    for (const item of items) {
+      try {
+        posthog.capture(item.event, item.properties, {
+          timestamp: new Date(item.timestamp),
+          ...(instant ? { send_instantly: true } : {}),
+        });
+      } catch {}
+    }
+    return;
+  }
+  if (typeof navigator === 'undefined' || !navigator.sendBeacon) return;
+  const batch = [];
+  for (const item of items) {
+    const sanitized = sanitizeEvent({
+      uuid: crypto.randomUUID(),
+      event: item.event,
+      timestamp: new Date(item.timestamp),
+      properties: item.properties ?? {},
+    });
+    if (sanitized)
+      batch.push({
+        event: sanitized.event,
+        distinct_id: configuration?.distinctId ?? undefined,
+        properties: sanitized.properties,
+        timestamp: new Date(item.timestamp).toISOString(),
+      });
+  }
+  if (batch.length)
+    navigator.sendBeacon(
+      `${posthogConfig.host}/batch/`,
+      JSON.stringify({ api_key: posthogConfig.key, batch }),
+    );
+}
+
+if (typeof document !== 'undefined' && typeof window !== 'undefined') {
+  const flushHidden = () => {
+    if (document.visibilityState === 'hidden') flushPending(true);
+  };
+  document.addEventListener('visibilitychange', flushHidden);
+  window.addEventListener('pagehide', () => flushPending(true));
 }
 
 export function captureAnalytics<Event extends keyof AnalyticsEvents>(

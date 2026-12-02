@@ -1320,3 +1320,81 @@ test('deferred analytics client loading flushes cold-load events, drops opted-ou
     assert.equal(result.exitCode, 0, result.stderr || result.stdout);
   }
 });
+
+test('buffered analytics keep their fire timestamp and flush sanitized on page hide', async () => {
+  const cwd = process.cwd();
+  for (const mode of ['timestamp', 'hidden_beacon'] as const) {
+    const result = await runProcess(
+      process.execPath,
+      [
+        '--import',
+        'tsx',
+        '--input-type=module',
+        '-e',
+        `
+          import assert from 'node:assert/strict';
+          import { JSDOM } from 'jsdom';
+          const dom = new JSDOM('<!doctype html><html><body></body></html>', {
+            url: 'http://127.0.0.1:4173/',
+          });
+          Object.assign(globalThis, {
+            window: dom.window,
+            document: dom.window.document,
+            localStorage: dom.window.localStorage,
+          });
+          Object.defineProperty(globalThis, 'navigator', {
+            configurable: true,
+            value: dom.window.navigator,
+          });
+          const { setRequestAccount } = await import('./src/web/lib/api.ts');
+          const { configureAnalytics, setAnalyticsClient, capturePageview, captureAnalytics } =
+            await import('./src/web/lib/analytics.ts');
+          const captured = [];
+          const client = {
+            options: undefined,
+            init(_key, options) { this.options = options; },
+            capture(event, properties = {}, options = {}) {
+              const sanitized = this.options?.before_send?.({
+                uuid: '0190c1a2-0000-7000-8000-000000000099',
+                event, timestamp: options.timestamp ?? new Date(), properties,
+              });
+              if (sanitized) captured.push([sanitized.event, options.timestamp ? options.timestamp.getTime() : null]);
+              return sanitized;
+            },
+            _send_request() {},
+            set_config(options) { this.options = { ...this.options, ...options }; },
+            reset() {},
+          };
+          setRequestAccount('owner-one');
+          configureAnalytics({ enabled: true, distinctId: 'local:owner-one', environment: 'development' }, 'web');
+          const fireTime = Date.now();
+          capturePageview('/');
+          captureAnalytics('onboarding_step_viewed', { step: 'brain', direction: 'forward', private: 'synthetic-private' });
+          if (${JSON.stringify(mode)} === 'timestamp') {
+            await new Promise((r) => setTimeout(r, 60));
+            setAnalyticsClient(client);
+            const stamped = captured.filter((c) => c[1] !== null);
+            assert.ok(stamped.length >= 2, 'buffered events flushed');
+            for (const [, ts] of stamped) assert.ok(ts <= fireTime + 25, 'fire timestamp preserved, not flush time');
+          } else {
+            const beacons = [];
+            Object.defineProperty(dom.window.navigator, 'sendBeacon', {
+              configurable: true,
+              value: (url, body) => { beacons.push([url, body]); return true; },
+            });
+            Object.defineProperty(dom.window.document, 'visibilityState', { configurable: true, value: 'hidden' });
+            dom.window.document.dispatchEvent(new dom.window.Event('visibilitychange'));
+            assert.equal(beacons.length, 1, 'hidden page flushes the buffer via beacon');
+            const payload = JSON.parse(beacons[0][1]);
+            assert.ok(beacons[0][0].endsWith('/batch/'));
+            assert.ok(payload.batch.length >= 2, 'buffered events beaconed');
+            assert.ok(!beacons[0][1].includes('synthetic-private'), 'beacon path redacts private props');
+          }
+          dom.window.close();
+        `,
+      ],
+      { cwd },
+    );
+    assert.equal(result.exitCode, 0, result.stderr || result.stdout);
+  }
+});

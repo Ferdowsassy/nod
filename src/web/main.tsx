@@ -82,7 +82,10 @@ sessionStore.subscribe(() => {
   configureAnalytics(next);
   if (next?.enabled) {
     analyticsClientPromise ??= import('./lib/analytics-client');
-    void analyticsClientPromise.catch(() => configureAnalytics(undefined));
+    void analyticsClientPromise.catch(() => {
+      analyticsClientPromise = null;
+      configureAnalytics(undefined);
+    });
   }
 });
 
