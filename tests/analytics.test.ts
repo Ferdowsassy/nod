@@ -1323,7 +1323,7 @@ test('deferred analytics client loading flushes cold-load events, drops opted-ou
 
 test('buffered analytics keep their fire timestamp and flush sanitized on page hide', async () => {
   const cwd = process.cwd();
-  for (const mode of ['timestamp', 'hidden_beacon'] as const) {
+  for (const mode of ['timestamp', 'hidden_beacon', 'burst_no_loss'] as const) {
     const result = await runProcess(
       process.execPath,
       [
@@ -1376,6 +1376,18 @@ test('buffered analytics keep their fire timestamp and flush sanitized on page h
             const stamped = captured.filter((c) => c[1] !== null);
             assert.ok(stamped.length >= 2, 'buffered events flushed');
             for (const [, ts] of stamped) assert.ok(ts <= fireTime + 25, 'fire timestamp preserved, not flush time');
+          } else if (${JSON.stringify(mode)} === 'burst_no_loss') {
+            const bodies = [];
+            Object.defineProperty(dom.window.navigator, 'sendBeacon', {
+              configurable: true,
+              value: (url, body) => { bodies.push(body); return true; },
+            });
+            for (let i = 0; i < 98; i++)
+              captureAnalytics('onboarding_step_viewed', { step: 'brain', direction: 'forward' });
+            Object.defineProperty(dom.window.document, 'visibilityState', { configurable: true, value: 'hidden' });
+            dom.window.document.dispatchEvent(new dom.window.Event('visibilitychange'));
+            const total = bodies.reduce((a, b) => a + JSON.parse(b).batch.length, 0);
+            assert.equal(total, 100, 'pre-load burst is flushed, not dropped at the cap');
           } else {
             const beacons = [];
             Object.defineProperty(dom.window.navigator, 'sendBeacon', {

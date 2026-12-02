@@ -712,15 +712,16 @@ function sendOrBuffer(event: string, properties?: Record<string, unknown>) {
   if (!configuration?.enabled) return;
   if (posthog && initialized) {
     posthog.capture(event, properties);
-  } else if (pendingCaptures.length < 64) {
-    pendingCaptures.push({
-      generation,
-      account: requestAccountVersion(),
-      event,
-      timestamp: Date.now(),
-      properties,
-    });
+    return;
   }
+  if (pendingCaptures.length >= 64) flushPending(false);
+  pendingCaptures.push({
+    generation,
+    account: requestAccountVersion(),
+    event,
+    timestamp: Date.now(),
+    properties,
+  });
 }
 
 function flushPending(instant: boolean) {
