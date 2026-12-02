@@ -123,7 +123,7 @@ Your data lives in PostgreSQL, which runs on your computer next to the Nod serve
 
 The workspace and browser have separate networks, no access to your home folder, no Docker socket and no model keys. Model requests go to the provider you connect, or to a [local model](/connect/local-models/) server you run.
 
-After the computer wakes from sleep, Nod checks its local service once, and checks again a second later if the first check fails. If the service still doesn't respond, Nod offers a restart. The dialog lists any running work it could read, or says it couldn't check. **Restart now** stops the service and starts it again; **Later** leaves it as it is. If the old service can't be stopped, Nod writes the reason to the startup log and doesn't start another. This check runs only for a local assistant whose startup has finished, never for a connected server.
+After the computer wakes from sleep, Nod checks its local service once, and checks again a second later if the first check fails. If the service still doesn't respond, Nod restarts it. When nothing is running it restarts without asking; when work is running or it can't check, it asks first and lists what a restart would stop. **Restart now** stops the service and starts it again; **Later** leaves it as it is. The window reopens only if it was visible before. If the old service can't be stopped, Nod writes the reason to the startup log and doesn't start another. This check runs only for a local assistant whose startup has finished, never for a connected server.
 
 ## Your database
 
