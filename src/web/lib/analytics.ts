@@ -727,29 +727,35 @@ function sendOrBuffer(event: string, properties?: Record<string, unknown>) {
 
 function deviceContext() {
   const ua = navigator.userAgent || '';
-  const browser = /Edg\//.test(ua)
+  const browser = /EdgA\//.test(ua)
     ? 'Edge'
-    : /Chrome\//.test(ua)
-      ? 'Chrome'
-      : /Firefox\//.test(ua)
-        ? 'Firefox'
-        : /Safari\//.test(ua)
-          ? 'Safari'
-          : 'Other';
-  const os = /Windows/.test(ua)
-    ? 'Windows'
-    : /Mac OS X/.test(ua)
-      ? 'Mac OS X'
-      : /Android/.test(ua)
-        ? 'Android'
-        : /iPhone|iPad/.test(ua)
-          ? 'iOS'
+    : /Edg\//.test(ua)
+      ? 'Edge'
+      : /CriOS\//.test(ua)
+        ? 'Chrome'
+        : /FxiOS\//.test(ua)
+          ? 'Firefox'
+          : /Chrome\//.test(ua)
+            ? 'Chrome'
+            : /Firefox\//.test(ua)
+              ? 'Firefox'
+              : /Safari\//.test(ua)
+                ? 'Safari'
+                : 'Other';
+  const os = /iPhone|iPad|iPod/.test(ua)
+    ? 'iOS'
+    : /Android/.test(ua)
+      ? 'Android'
+      : /Windows/.test(ua)
+        ? 'Windows'
+        : /Mac OS X/.test(ua)
+          ? 'Mac OS X'
           : /Linux/.test(ua)
             ? 'Linux'
             : 'Other';
   const device = /iPad|Tablet/.test(ua)
     ? 'Tablet'
-    : /Mobile|iPhone/.test(ua) || /Android.*Mobile/.test(ua)
+    : /iPhone|iPod|Mobile/.test(ua) || /Android.*Mobile/.test(ua)
       ? 'Mobile'
       : 'Desktop';
   return {

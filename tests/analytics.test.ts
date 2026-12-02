@@ -1323,7 +1323,7 @@ test('deferred analytics client loading flushes cold-load events, drops opted-ou
 
 test('buffered analytics keep their fire timestamp and flush sanitized on page hide', async () => {
   const cwd = process.cwd();
-  for (const mode of ['timestamp', 'hidden_beacon', 'burst_no_loss'] as const) {
+  for (const mode of ['timestamp', 'hidden_beacon', 'burst_no_loss', 'ios_ua'] as const) {
     const result = await runProcess(
       process.execPath,
       [
@@ -1389,6 +1389,23 @@ test('buffered analytics keep their fire timestamp and flush sanitized on page h
             dom.window.document.dispatchEvent(new dom.window.Event('visibilitychange'));
             const total = bodies.reduce((a, b) => a + JSON.parse(b).batch.length, 0);
             assert.equal(total, 100, 'pre-load burst is flushed, not dropped at the cap');
+          } else if (${JSON.stringify(mode)} === 'ios_ua') {
+            Object.defineProperty(dom.window.navigator, 'userAgent', {
+              configurable: true,
+              value:
+                'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/120.0 Mobile/15E148 Safari/604.1',
+            });
+            const bodies = [];
+            Object.defineProperty(dom.window.navigator, 'sendBeacon', {
+              configurable: true,
+              value: (url, body) => { bodies.push(body); return true; },
+            });
+            Object.defineProperty(dom.window.document, 'visibilityState', { configurable: true, value: 'hidden' });
+            dom.window.document.dispatchEvent(new dom.window.Event('visibilitychange'));
+            const props = JSON.parse(bodies[0]).batch[0].properties;
+            assert.equal(props.$os, 'iOS', 'iOS UA is not mislabeled Mac OS X');
+            assert.equal(props.$browser, 'Chrome', 'iOS Chrome (CriOS) is Chrome, not Safari');
+            assert.equal(props.$device_type, 'Mobile');
           } else {
             const beacons = [];
             Object.defineProperty(dom.window.navigator, 'sendBeacon', {
