@@ -587,6 +587,7 @@ function sanitizeEvent(event: CaptureResult | null): CaptureResult | null {
       $host: analyticsHost,
       $process_person_profile: false,
       $geoip_disable: true,
+      delivery: 'sdk',
     },
   };
   eventGenerations.set(sanitized, generation);
@@ -724,6 +725,45 @@ function sendOrBuffer(event: string, properties?: Record<string, unknown>) {
   });
 }
 
+function deviceContext() {
+  const ua = navigator.userAgent || '';
+  const browser = /Edg\//.test(ua)
+    ? 'Edge'
+    : /Chrome\//.test(ua)
+      ? 'Chrome'
+      : /Firefox\//.test(ua)
+        ? 'Firefox'
+        : /Safari\//.test(ua)
+          ? 'Safari'
+          : 'Other';
+  const os = /Windows/.test(ua)
+    ? 'Windows'
+    : /Mac OS X/.test(ua)
+      ? 'Mac OS X'
+      : /Android/.test(ua)
+        ? 'Android'
+        : /iPhone|iPad/.test(ua)
+          ? 'iOS'
+          : /Linux/.test(ua)
+            ? 'Linux'
+            : 'Other';
+  const device = /iPad|Tablet/.test(ua)
+    ? 'Tablet'
+    : /Mobile|iPhone/.test(ua) || /Android.*Mobile/.test(ua)
+      ? 'Mobile'
+      : 'Desktop';
+  return {
+    $lib: 'web',
+    $browser: browser,
+    $os: os,
+    $device_type: device,
+    $screen_height: window.screen?.height,
+    $screen_width: window.screen?.width,
+    $viewport_height: window.innerHeight,
+    $viewport_width: window.innerWidth,
+  };
+}
+
 function flushPending(instant: boolean) {
   if (!pendingCaptures.length) return;
   const queued = pendingCaptures.splice(0);
@@ -750,15 +790,17 @@ function flushPending(instant: boolean) {
       uuid: crypto.randomUUID(),
       event: item.event,
       timestamp: new Date(item.timestamp),
-      properties: item.properties ?? {},
+      properties: { ...deviceContext(), ...(item.properties ?? {}) },
     });
-    if (sanitized)
+    if (sanitized) {
+      sanitized.properties.delivery = 'beacon';
       batch.push({
         event: sanitized.event,
         distinct_id: configuration?.distinctId ?? undefined,
         properties: sanitized.properties,
         timestamp: new Date(item.timestamp).toISOString(),
       });
+    }
   }
   if (batch.length)
     navigator.sendBeacon(

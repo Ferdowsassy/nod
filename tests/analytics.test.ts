@@ -1358,7 +1358,7 @@ test('buffered analytics keep their fire timestamp and flush sanitized on page h
                 uuid: '0190c1a2-0000-7000-8000-000000000099',
                 event, timestamp: options.timestamp ?? new Date(), properties,
               });
-              if (sanitized) captured.push([sanitized.event, options.timestamp ? options.timestamp.getTime() : null]);
+              if (sanitized) captured.push([sanitized.event, options.timestamp ? options.timestamp.getTime() : null, sanitized.properties.delivery]);
               return sanitized;
             },
             _send_request() {},
@@ -1376,6 +1376,7 @@ test('buffered analytics keep their fire timestamp and flush sanitized on page h
             const stamped = captured.filter((c) => c[1] !== null);
             assert.ok(stamped.length >= 2, 'buffered events flushed');
             for (const [, ts] of stamped) assert.ok(ts <= fireTime + 25, 'fire timestamp preserved, not flush time');
+            assert.ok(captured.every((c) => c[2] === 'sdk'), 'sdk events carry the sdk delivery marker');
           } else if (${JSON.stringify(mode)} === 'burst_no_loss') {
             const bodies = [];
             Object.defineProperty(dom.window.navigator, 'sendBeacon', {
@@ -1401,6 +1402,11 @@ test('buffered analytics keep their fire timestamp and flush sanitized on page h
             assert.ok(beacons[0][0].endsWith('/batch/'));
             assert.ok(payload.batch.length >= 2, 'buffered events beaconed');
             assert.ok(!beacons[0][1].includes('synthetic-private'), 'beacon path redacts private props');
+            const beaconProps = payload.batch[0].properties;
+            assert.equal(beaconProps.delivery, 'beacon', 'beacon events carry the beacon delivery marker');
+            assert.ok(beaconProps.$device_type, 'beacon carries device type');
+            assert.ok(beaconProps.$browser, 'beacon carries browser');
+            assert.ok(beaconProps.$os, 'beacon carries os');
           }
           dom.window.close();
         `,
