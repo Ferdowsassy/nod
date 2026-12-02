@@ -787,7 +787,6 @@ async function runningDesktop(
     pathToFileURL,
     homedir,
     uptime: () => 7200,
-    release: () => '24.0.0',
     mkdir,
     appendFile: appendDiagnostic,
     readFile: (file, ...args) =>
@@ -1305,12 +1304,8 @@ test('fresh packaged Welcome captures one bounded opening and preserves an uncer
           Object.keys(event.properties).sort(),
           [
             '$current_url',
-            '$device_type',
             '$geoip_disable',
             '$host',
-            '$lib',
-            '$os',
-            '$os_version',
             '$pathname',
             '$process_person_profile',
             'analytics_schema',

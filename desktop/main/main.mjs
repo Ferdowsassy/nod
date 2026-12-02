@@ -36,7 +36,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { createServer } from 'node:net';
-import { homedir, release, uptime } from 'node:os';
+import { homedir, uptime } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
@@ -1823,17 +1823,6 @@ async function captureNativeAnalytics({
           analytics_schema: posthogConfig.schemaVersion,
           environment: analyticsEnvironment(nodBuild),
           surface: 'desktop',
-          $lib: 'nod-desktop',
-          $device_type: 'Desktop',
-          $os:
-            process.platform === 'darwin'
-              ? 'Mac OS X'
-              : process.platform === 'win32'
-                ? 'Windows'
-                : process.platform === 'linux'
-                  ? 'Linux'
-                  : process.platform,
-          $os_version: release(),
           app_version: app.getVersion(),
           ...properties,
           route,
