@@ -28,8 +28,10 @@ cp .env.example .env
 #   VITO_MAIL_SMTP_HOST=mail.your-server.de
 #   VITO_MAIL_SMTP_PORT=587
 #   VITO_MAIL_ALLOWLIST=…
-# Optional: VITO_LOAD_ALAI_ENV=1 to reuse ~/Documents/ALAI/.env.local
-# NauSYS: VITO_NAUSYS=mock (default) or live + NAUSYS_*
+# Live mail from ALAI desk secrets (preferred on this Mac):
+#   VITO_LOAD_ALAI_ENV=1
+# Or copy VITO_MAIL_* into .env / .env.local yourself.
+# NauSYS: leave unset/mock unless you need live reads; writes stay blocked.
 
 pnpm install --frozen-lockfile
 pnpm start
@@ -40,9 +42,13 @@ Open the printed `http://localhost:4310/#access=…` once (token also in `.local
 ### Operator path
 
 1. **Chat** — natural language; agent stages drafts via `vito_stage_draft` (cannot free-send).
-2. **Booking** (sidebar) — sync IMAP, review staged drafts, **Approve+Send** or Reject.
+2. **Booking** (sidebar → `/booking`) — **Sync inbound mail**, review staged drafts, **Approve+Send** or Reject.
 3. Multi-step web work uses Nod’s built-in browser tools.
-4. NauSYS free-yacht reads are mock unless `VITO_NAUSYS=live`.
+4. NauSYS free-yacht reads follow `VITO_NAUSYS` (mock unless live); writes stay blocked.
+
+### Live mail check
+
+With `VITO_LOAD_ALAI_ENV=1` and ALAI’s `VITO_MAIL=imap` credentials, Booking should show `mail:live`. Sync imports inbound and may auto-stage drafts. Do not Approve+Send until you intend a real SMTP send to an allowlisted address.
 
 ## Upstream vs this fork
 
