@@ -13,6 +13,7 @@ import {
 import { loadVitoEnv } from './env.ts';
 import { mailStatus, maybeAutoDraft, sendApproved, syncInbound } from './mail.ts';
 import { freeYachtsSearch, nausysStatus } from './nausys.ts';
+import { createMailPoller } from './poll.ts';
 
 export const vitoManageActions = [
   'vito_status',
@@ -40,16 +41,33 @@ export function createVitoDesk() {
     return { ok: true, imported: added, autoDrafts: drafts.length, messages };
   }
 
+  const poller = createMailPoller(async () => {
+    const result = await sync();
+    return { imported: result.imported };
+  });
+
   async function manage(action: string, args: Record<string, unknown>) {
     if (action === 'vito_status') {
+      const mail = mailStatus();
       return {
         product: vitoProduct,
-        mail: mailStatus(),
+        mail: {
+          ...mail,
+          on: mail.live,
+          label: mail.live ? 'on' : 'off',
+        },
+        poll: poller.status(),
         nausys: nausysStatus(),
         drafts: {
           staged: listDrafts('staged').length,
           sent: listDrafts('sent').length,
           rejected: listDrafts('rejected').length,
+        },
+        inbound: { count: listInbound(200).length },
+        model: {
+          default: process.env.LLM_MODEL || process.env.OLLAMA_MODEL || 'gemma4:latest',
+          provider: process.env.LLM_PROVIDER || 'compatible',
+          note: 'gemma4:latest reports Ollama tools+vision; keep context ≥65536 for Nod.',
         },
         hardRules: [
           'Never send email without human Approve+Send on Booking',
@@ -138,7 +156,17 @@ export function createVitoDesk() {
     );
   }
 
-  return { registerRoutes, manage, actions: vitoManageActions };
+  return {
+    registerRoutes,
+    manage,
+    actions: vitoManageActions,
+    start() {
+      poller.start();
+    },
+    stop() {
+      return poller.stop();
+    },
+  };
 }
 
 export type VitoDesk = ReturnType<typeof createVitoDesk>;

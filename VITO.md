@@ -7,9 +7,10 @@ This fork is **one product**: open Nod and you get Vito’s charter-ops desk —
 ```bash
 cd ~/Documents/nod
 
-# Ollama (default model gemma4:latest)
-OLLAMA_CONTEXT_LENGTH=32768 ollama serve
+# Ollama — Nod needs tools + ≥65536 context (gemma4:latest reports both)
+OLLAMA_CONTEXT_LENGTH=65536 ollama serve
 ollama pull gemma4:latest
+# Fallback if chat tools fail: ollama pull qwen2.5:latest then LLM_MODEL=qwen2.5:latest
 
 # Env (never commit secrets)
 cp .env.example .env
@@ -48,7 +49,13 @@ Open the printed `http://localhost:4310/#access=…` once (token also in `.local
 
 ### Live mail check
 
-With `VITO_LOAD_ALAI_ENV=1` and ALAI’s `VITO_MAIL=imap` credentials, Booking should show `mail:live`. Sync imports inbound and may auto-stage drafts. Do not Approve+Send until you intend a real SMTP send to an allowlisted address.
+With `VITO_LOAD_ALAI_ENV=1` and ALAI’s `VITO_MAIL=imap` credentials, Booking should show **Mail on**. Background poll defaults to every 45s (`VITO_MAIL_POLL_SECONDS`; `0`/`off` disables). Sync still works manually. Do not Approve+Send until you intend a real SMTP send to an allowlisted address.
+
+### Model / tools
+
+- Default: `gemma4:latest` (Ollama capabilities include `tools` + vision).
+- Keep the loaded context at **65536+** (`OLLAMA_CONTEXT_LENGTH=65536`).
+- If Nod’s model check fails or tools never fire, switch `LLM_MODEL=qwen2.5:latest` (also tool-capable on this Mac).
 
 ## Upstream vs this fork
 

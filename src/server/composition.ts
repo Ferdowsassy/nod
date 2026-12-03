@@ -3547,6 +3547,7 @@ async function initializeApplication(
   tasks.registerRoutes(app);
   triage.registerRoutes(app);
   vitoDesk.registerRoutes(app);
+  vitoDesk.start();
   let channelSettings: Awaited<ReturnType<typeof createChannelSettings>> | undefined;
   let lastChannelObservation: { consentVersion: number; signature: string } | undefined;
   if (options.channels !== false && (adapters.messaging || adapters.messagingSetup)) {
@@ -3766,6 +3767,7 @@ async function initializeApplication(
     stopConnectionInventory();
     const failures: unknown[] = [];
     for (const close of [
+      () => vitoDesk.stop(),
       () => adapters.integrationBrowser?.close(),
       () => adapters.localSpeech?.close(),
       () => channels?.close(),

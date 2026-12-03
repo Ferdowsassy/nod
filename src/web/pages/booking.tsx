@@ -1,20 +1,31 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button, Loading, Notice } from '../components/ui';
 import { usePageData } from '../hooks/use-page-data';
 import { api } from '../lib/api';
 import { productTitle, vitoProduct } from '../../shared/vito-product';
-import { useEffect } from 'react';
 import './booking.css';
 
 type VitoStatus = {
   mail: {
     live: boolean;
+    on?: boolean;
+    label?: string;
     configured: boolean;
     address: string | null;
     reason: string | null;
   };
+  poll?: {
+    poll_seconds: number;
+    poll_enabled: boolean;
+    poll_running: boolean;
+    last_poll_at: string | null;
+    last_imported: number;
+    last_error: string | null;
+  };
   nausys: { live: boolean; mode: string; writes_blocked: boolean };
   drafts: { staged: number; sent: number; rejected: number };
+  inbound?: { count: number };
+  model?: { default: string; provider: string; note: string };
   hardRules: string[];
 };
 
@@ -52,6 +63,13 @@ export function Booking() {
   async function refreshAll() {
     await Promise.all([status.refresh(), drafts.refresh(), inbound.refresh()]);
   }
+
+  useEffect(() => {
+    const handle = window.setInterval(() => {
+      void refreshAll();
+    }, 20_000);
+    return () => window.clearInterval(handle);
+  }, []);
 
   async function syncMail() {
     setBusy(true);
@@ -102,14 +120,39 @@ export function Booking() {
     }
   }
 
+  const mailOn = Boolean(status.data?.mail.live || status.data?.mail.on);
+  const staged = drafts.data?.drafts ?? [];
+  const messages = inbound.data?.messages ?? [];
+
   return (
     <div className="content-page secondary-page booking-page" data-analytics-private>
       <header className="page-heading">
         <h1 className="page-title">{vitoProduct.bookingLabel}</h1>
         <p className="page-subtitle">
-          Staged customer drafts for {vitoProduct.fullName}. Send only after Approve+Send.
+          Inbound customer mail and staged drafts for {vitoProduct.fullName}. Chat never free-sends
+          — only Approve+Send here.
         </p>
       </header>
+
+      {status.data && (
+        <div className="booking-status-row" role="status">
+          <span className={`booking-status-chip ${mailOn ? 'is-on' : 'is-off'}`}>
+            Mail {mailOn ? 'on' : 'off'}
+          </span>
+          <span className="booking-status-chip">
+            Inbound {status.data.inbound?.count ?? messages.length}
+          </span>
+          <span className="booking-status-chip">Staged {status.data.drafts.staged}</span>
+          <span className="booking-status-chip">
+            Poll{' '}
+            {status.data.poll?.poll_enabled ? `every ${status.data.poll.poll_seconds}s` : 'off'}
+          </span>
+          <span className="booking-status-chip">
+            NauSYS {status.data.nausys.live ? 'live read' : 'mock'} · writes blocked
+          </span>
+        </div>
+      )}
+
       <div className="booking-toolbar">
         <Button onClick={() => void syncMail()} disabled={busy}>
           Sync inbound mail
@@ -117,27 +160,35 @@ export function Booking() {
         <Button variant="outline" onClick={() => void refreshAll()} disabled={busy}>
           Refresh
         </Button>
-        {status.data && (
+        {status.data?.poll?.last_poll_at && (
           <span className="booking-pill">
-            mail:{status.data.mail.live ? 'live' : 'off'} · nausys:
-            {status.data.nausys.live ? 'live' : 'mock'} · staged:{status.data.drafts.staged}
+            Last poll {status.data.poll.last_poll_at}
+            {status.data.poll.last_error ? ` · ${status.data.poll.last_error}` : ''}
           </span>
         )}
       </div>
       {banner && <Notice kind="info">{banner}</Notice>}
       {status.error && <Notice>Could not load desk status. {status.error}</Notice>}
       {!status.data && !status.error && <Loading />}
+      {status.data && !mailOn && (
+        <Notice>
+          Mail is off. Set `VITO_LOAD_ALAI_ENV=1` or `VITO_MAIL=imap` with credentials, then restart
+          Nod.
+        </Notice>
+      )}
+
       <section className="booking-section" aria-label="Staged drafts">
-        <h2>Staged drafts</h2>
+        <h2>Staged drafts ({staged.length})</h2>
         {!drafts.data ? (
           <Loading />
-        ) : drafts.data.drafts.length === 0 ? (
+        ) : staged.length === 0 ? (
           <p className="booking-empty">No staged drafts. Sync mail or ask chat to stage a reply.</p>
         ) : (
-          drafts.data.drafts.map((draft) => (
+          staged.map((draft) => (
             <article key={draft.id} className="booking-card">
               <div className="booking-meta">
-                {draft.to} · {draft.subject} · <span>{draft.source}</span>
+                <code className="booking-id">{draft.id}</code> · {draft.to} · {draft.subject} ·{' '}
+                <span>{draft.source}</span>
               </div>
               <pre>{draft.body}</pre>
               <div className="booking-actions">
@@ -153,13 +204,13 @@ export function Booking() {
         )}
       </section>
       <section className="booking-section" aria-label="Recent inbound">
-        <h2>Recent inbound</h2>
+        <h2>Recent inbound ({messages.length})</h2>
         {!inbound.data ? (
           <Loading />
-        ) : inbound.data.messages.length === 0 ? (
+        ) : messages.length === 0 ? (
           <p className="booking-empty">No inbound yet. Configure IMAP and sync.</p>
         ) : (
-          inbound.data.messages.slice(0, 12).map((message) => (
+          messages.slice(0, 12).map((message) => (
             <article key={message.id} className="booking-card">
               <div className="booking-meta">
                 {message.from} · {message.subject} · {message.date || ''}
