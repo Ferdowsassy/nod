@@ -25,6 +25,7 @@ type VitoStatus = {
   nausys: { live: boolean; mode: string; writes_blocked: boolean };
   drafts: { staged: number; sent: number; rejected: number };
   inbound?: { count: number };
+  threads?: { count: number };
   model?: { default: string; provider: string; note: string };
   hardRules: string[];
 };
@@ -36,22 +37,50 @@ type VitoDraft = {
   body: string;
   source: string;
   status: string;
+  sentAt?: string | null;
+  createdAt?: string;
 };
 
-type VitoMessage = {
+type VitoThread = {
   id: string;
-  from: string;
+  contact: string;
+  contactName: string;
   subject: string;
-  date: string | null;
-  body: string;
+  lastInboundAt: string | null;
+  lastInboundPreview: string;
+  inboundCount: number;
+  drafts: Array<{
+    id: string;
+    status: string;
+    source: string;
+    createdAt: string;
+    sentAt: string | null;
+  }>;
+  stagedCount: number;
+  sentCount: number;
+  latestInboundId: string | null;
 };
+
+function formatWhen(value: string | null | undefined) {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString(undefined, {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  });
+}
 
 export function Booking() {
   const status = usePageData<VitoStatus>('/api/vito/status');
   const drafts = usePageData<{ drafts: VitoDraft[] }>('/api/vito/drafts?status=staged');
-  const inbound = usePageData<{ messages: VitoMessage[] }>('/api/vito/inbound');
+  const sent = usePageData<{ drafts: VitoDraft[] }>('/api/vito/drafts?status=sent');
+  const threads = usePageData<{ threads: VitoThread[] }>('/api/vito/threads');
   const [banner, setBanner] = useState<string | null>(null);
+  const [bannerKind, setBannerKind] = useState<'info' | 'error'>('info');
   const [busy, setBusy] = useState(false);
+  const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
+
   useEffect(() => {
     const previous = document.title;
     document.title = productTitle(vitoProduct.bookingLabel);
@@ -61,7 +90,7 @@ export function Booking() {
   }, []);
 
   async function refreshAll() {
-    await Promise.all([status.refresh(), drafts.refresh(), inbound.refresh()]);
+    await Promise.all([status.refresh(), drafts.refresh(), sent.refresh(), threads.refresh()]);
   }
 
   useEffect(() => {
@@ -79,9 +108,11 @@ export function Booking() {
         method: 'POST',
         body: '{}',
       });
+      setBannerKind('info');
       setBanner(`Imported ${result.imported}, auto-drafts ${result.autoDrafts}.`);
       await refreshAll();
     } catch (error) {
+      setBannerKind('error');
       setBanner(error instanceof Error ? error.message : String(error));
     } finally {
       setBusy(false);
@@ -96,9 +127,11 @@ export function Booking() {
         `/api/vito/drafts/${id}/approve-send`,
         { method: 'POST', body: JSON.stringify({ confirm: 'Approve+Send' }) },
       );
+      setBannerKind('info');
       setBanner(`Sent ${result.send.messageId}${result.send.simulated ? ' (simulated)' : ''}.`);
       await refreshAll();
     } catch (error) {
+      setBannerKind('error');
       setBanner(error instanceof Error ? error.message : String(error));
     } finally {
       setBusy(false);
@@ -112,8 +145,11 @@ export function Booking() {
         method: 'POST',
         body: '{}',
       });
+      setBannerKind('info');
+      setBanner('Draft rejected.');
       await refreshAll();
     } catch (error) {
+      setBannerKind('error');
       setBanner(error instanceof Error ? error.message : String(error));
     } finally {
       setBusy(false);
@@ -122,15 +158,23 @@ export function Booking() {
 
   const mailOn = Boolean(status.data?.mail.live || status.data?.mail.on);
   const staged = drafts.data?.drafts ?? [];
-  const messages = inbound.data?.messages ?? [];
+  const sentDrafts = sent.data?.drafts ?? [];
+  const threadRows = threads.data?.threads ?? [];
+  const selected = threadRows.find((row) => row.id === selectedThreadId) || threadRows[0] || null;
+
+  useEffect(() => {
+    if (!selectedThreadId && threadRows[0]) setSelectedThreadId(threadRows[0].id);
+  }, [threadRows, selectedThreadId]);
+
+  const loadFailed = Boolean(status.error || drafts.error || sent.error || threads.error);
 
   return (
     <div className="content-page secondary-page booking-page" data-analytics-private>
       <header className="page-heading">
         <h1 className="page-title">{vitoProduct.bookingLabel}</h1>
         <p className="page-subtitle">
-          Inbound customer mail and staged drafts for {vitoProduct.fullName}. Chat never free-sends
-          — only Approve+Send here.
+          Contacts, inbound threads, and staged drafts for {vitoProduct.fullName}. Chat never
+          free-sends — only Approve+Send here.
         </p>
       </header>
 
@@ -140,9 +184,11 @@ export function Booking() {
             Mail {mailOn ? 'on' : 'off'}
           </span>
           <span className="booking-status-chip">
-            Inbound {status.data.inbound?.count ?? messages.length}
+            Threads {status.data.threads?.count ?? threadRows.length}
           </span>
+          <span className="booking-status-chip">Inbound {status.data.inbound?.count ?? 0}</span>
           <span className="booking-status-chip">Staged {status.data.drafts.staged}</span>
+          <span className="booking-status-chip">Sent {status.data.drafts.sent}</span>
           <span className="booking-status-chip">
             Poll{' '}
             {status.data.poll?.poll_enabled ? `every ${status.data.poll.poll_seconds}s` : 'off'}
@@ -162,27 +208,119 @@ export function Booking() {
         </Button>
         {status.data?.poll?.last_poll_at && (
           <span className="booking-pill">
-            Last poll {status.data.poll.last_poll_at}
+            Last poll {formatWhen(status.data.poll.last_poll_at)}
             {status.data.poll.last_error ? ` · ${status.data.poll.last_error}` : ''}
           </span>
         )}
       </div>
-      {banner && <Notice kind="info">{banner}</Notice>}
-      {status.error && <Notice>Could not load desk status. {status.error}</Notice>}
+
+      {banner && <Notice kind={bannerKind}>{banner}</Notice>}
+      {loadFailed && (
+        <Notice>
+          Could not load Booking data
+          {[status.error, drafts.error, sent.error, threads.error].filter(Boolean).join(' · ')}.
+          Open Nod from the access link, then Refresh.
+        </Notice>
+      )}
       {!status.data && !status.error && <Loading />}
       {status.data && !mailOn && (
         <Notice>
           Mail is off. Set `VITO_LOAD_ALAI_ENV=1` or `VITO_MAIL=imap` with credentials, then restart
           Nod.
+          {status.data.mail.reason ? ` (${status.data.mail.reason})` : ''}
         </Notice>
       )}
 
+      <section className="booking-section" aria-label="Contact threads">
+        <h2>Threads ({threadRows.length})</h2>
+        {threads.error ? (
+          <p className="booking-empty booking-error">Threads failed to load. {threads.error}</p>
+        ) : !threads.data ? (
+          <Loading />
+        ) : threadRows.length === 0 ? (
+          <p className="booking-empty">
+            No contact threads yet. Sync inbound mail when IMAP is on, or wait for the poller.
+          </p>
+        ) : (
+          <div className="booking-threads">
+            <ul className="booking-thread-list" aria-label="Contacts">
+              {threadRows.map((thread) => {
+                const active = selected?.id === thread.id;
+                return (
+                  <li key={thread.id}>
+                    <button
+                      type="button"
+                      className={`booking-thread-item ${active ? 'is-active' : ''}`}
+                      onClick={() => setSelectedThreadId(thread.id)}
+                    >
+                      <span className="booking-thread-who">
+                        {thread.contactName || thread.contact}
+                      </span>
+                      <span className="booking-thread-subject">{thread.subject}</span>
+                      <span className="booking-thread-meta">
+                        {thread.inboundCount} inbound · {thread.stagedCount} staged ·{' '}
+                        {thread.sentCount} sent
+                        {thread.lastInboundAt ? ` · ${formatWhen(thread.lastInboundAt)}` : ''}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+            {selected && (
+              <article className="booking-thread-detail">
+                <div className="booking-meta">
+                  <strong>{selected.contactName || selected.contact}</strong>
+                  {selected.contactName ? ` · ${selected.contact}` : ''}
+                </div>
+                <h3 className="booking-thread-heading">{selected.subject}</h3>
+                <p className="booking-thread-preview">
+                  {selected.lastInboundPreview || 'No inbound preview yet.'}
+                </p>
+                <div className="booking-draft-links">
+                  <h4>Linked drafts</h4>
+                  {selected.drafts.length === 0 ? (
+                    <p className="booking-empty">No drafts linked to this thread yet.</p>
+                  ) : (
+                    <ul>
+                      {selected.drafts.map((draft) => (
+                        <li key={draft.id}>
+                          <code className="booking-id">{draft.id.slice(0, 8)}</code>
+                          <span
+                            className={`booking-status-chip booking-draft-status is-${draft.status}`}
+                          >
+                            {draft.status}
+                          </span>
+                          <span>
+                            {draft.source}
+                            {draft.sentAt
+                              ? ` · sent ${formatWhen(draft.sentAt)}`
+                              : ` · ${formatWhen(draft.createdAt)}`}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </article>
+            )}
+          </div>
+        )}
+      </section>
+
       <section className="booking-section" aria-label="Staged drafts">
         <h2>Staged drafts ({staged.length})</h2>
-        {!drafts.data ? (
+        {drafts.error ? (
+          <p className="booking-empty booking-error">
+            Staged drafts failed to load. {drafts.error}
+          </p>
+        ) : !drafts.data ? (
           <Loading />
         ) : staged.length === 0 ? (
-          <p className="booking-empty">No staged drafts. Sync mail or ask chat to stage a reply.</p>
+          <p className="booking-empty">
+            Queue clear. New inbound will stage a charter-style reply for review — nothing sends
+            until you Approve+Send.
+          </p>
         ) : (
           staged.map((draft) => (
             <article key={draft.id} className="booking-card">
@@ -203,19 +341,24 @@ export function Booking() {
           ))
         )}
       </section>
-      <section className="booking-section" aria-label="Recent inbound">
-        <h2>Recent inbound ({messages.length})</h2>
-        {!inbound.data ? (
+
+      <section className="booking-section" aria-label="Sent drafts">
+        <h2>Sent ({sentDrafts.length})</h2>
+        {sent.error ? (
+          <p className="booking-empty booking-error">Sent drafts failed to load. {sent.error}</p>
+        ) : !sent.data ? (
           <Loading />
-        ) : messages.length === 0 ? (
-          <p className="booking-empty">No inbound yet. Configure IMAP and sync.</p>
+        ) : sentDrafts.length === 0 ? (
+          <p className="booking-empty">No sent drafts yet. Approve+Send moves items here.</p>
         ) : (
-          messages.slice(0, 12).map((message) => (
-            <article key={message.id} className="booking-card">
+          sentDrafts.slice(0, 12).map((draft) => (
+            <article key={draft.id} className="booking-card booking-card-sent">
               <div className="booking-meta">
-                {message.from} · {message.subject} · {message.date || ''}
+                <span className="booking-status-chip booking-draft-status is-sent">sent</span>{' '}
+                <code className="booking-id">{draft.id}</code> · {draft.to} · {draft.subject}
+                {draft.sentAt ? ` · ${formatWhen(draft.sentAt)}` : ''}
               </div>
-              <pre>{(message.body || '').slice(0, 500)}</pre>
+              <pre>{draft.body.slice(0, 600)}</pre>
             </article>
           ))
         )}

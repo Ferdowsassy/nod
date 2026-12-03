@@ -14,12 +14,14 @@ import { loadVitoEnv } from './env.ts';
 import { mailStatus, maybeAutoDraft, sendApproved, syncInbound } from './mail.ts';
 import { freeYachtsSearch, nausysStatus } from './nausys.ts';
 import { createMailPoller } from './poll.ts';
+import { listThreads } from './threads.ts';
 
 export const vitoManageActions = [
   'vito_status',
   'vito_sync_inbound',
   'vito_list_inbound',
   'vito_list_drafts',
+  'vito_list_threads',
   'vito_stage_draft',
   'vito_nausys_free_yachts',
 ] as const;
@@ -64,6 +66,7 @@ export function createVitoDesk() {
           rejected: listDrafts('rejected').length,
         },
         inbound: { count: listInbound(200).length },
+        threads: { count: listThreads().length },
         model: {
           default: process.env.LLM_MODEL || process.env.OLLAMA_MODEL || 'gemma4:latest',
           provider: process.env.LLM_PROVIDER || 'compatible',
@@ -84,6 +87,9 @@ export function createVitoDesk() {
     if (action === 'vito_list_drafts') {
       const status = z.string().optional().parse(args.status);
       return { drafts: listDrafts(status) };
+    }
+    if (action === 'vito_list_threads') {
+      return { threads: listThreads() };
     }
     if (action === 'vito_stage_draft') {
       const input = z
@@ -110,6 +116,7 @@ export function createVitoDesk() {
   function registerRoutes(app: FastifyInstance) {
     app.get('/api/vito/status', async () => manage('vito_status', {}));
     app.get('/api/vito/inbound', async () => ({ messages: listInbound(80) }));
+    app.get('/api/vito/threads', async () => ({ threads: listThreads() }));
     app.post('/api/vito/sync', async () => sync());
     app.get<{ Querystring: { status?: string } }>('/api/vito/drafts', async (request) => ({
       drafts: listDrafts(request.query.status),

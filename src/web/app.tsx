@@ -192,7 +192,8 @@ function Workspace({
       '/api/memory',
       '/api/vito/status',
       '/api/vito/drafts?status=staged',
-      '/api/vito/inbound',
+      '/api/vito/drafts?status=sent',
+      '/api/vito/threads',
     ]);
   }, []);
   useEffect(() => {
