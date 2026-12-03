@@ -98,6 +98,29 @@ export function rejectDraft(id: string) {
   return draft;
 }
 
+/** Replace body/subject of a staged draft in place (used to upgrade auto-drafts after lookup). */
+export function updateStagedDraft(
+  id: string,
+  patch: { subject?: string; body?: string; source?: string },
+) {
+  const store = readStore();
+  const draft = store.drafts.find((d) => d.id === id);
+  if (!draft) throw new Error('Draft not found.');
+  if (draft.status !== 'staged') throw new Error(`Draft is ${draft.status}, not staged.`);
+  if (patch.subject != null) draft.subject = String(patch.subject).trim();
+  if (patch.body != null) draft.body = String(patch.body);
+  if (patch.source != null) draft.source = String(patch.source);
+  draft.updatedAt = new Date().toISOString();
+  writeStore(store);
+  return draft;
+}
+
+export function findStagedAutoDraftForThread(threadId: string) {
+  return (
+    listDrafts('staged').find((d) => d.source === 'auto-draft' && d.threadId === threadId) || null
+  );
+}
+
 export function markSent(id: string, messageId: string) {
   const store = readStore();
   const draft = store.drafts.find((d) => d.id === id);

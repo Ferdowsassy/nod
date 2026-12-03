@@ -43,7 +43,7 @@ Open the printed `http://localhost:4310/#access=…` once (token also in `.local
 ### Operator path
 
 1. **Chat** — natural language; agent stages drafts via `vito_stage_draft` (cannot free-send).
-2. **Booking** (sidebar → `/booking`) — contact threads (who / subject / last inbound / linked drafts), **Sync inbound mail**, review staged drafts, **Approve+Send** or Reject. Sent drafts stay visible. New inbound stages a charter-style reply (yacht/dates when detected); nothing sends until Approve+Send.
+2. **Booking** (sidebar → `/booking`) — contact threads (who / subject / last inbound / linked drafts), **Sync inbound mail**, review staged drafts, **Approve+Send** or Reject. Sent drafts stay visible. New inbound / Sync runs a **read-only fleet lookup** (live NauSYS free-yacht when `VITO_NAUSYS=live`, else WordPress export) and stages a concrete reply with yacht, dates, availability/price (or clear not-found) — not a vague “we are checking”. Sync also refreshes existing staged auto-drafts. Nothing sends until Approve+Send.
 3. Multi-step web work uses Nod’s built-in browser tools.
 4. NauSYS free-yacht reads follow `VITO_NAUSYS` (mock unless live); writes stay blocked.
 

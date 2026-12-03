@@ -12,7 +12,7 @@ import {
 } from './drafts.ts';
 import { loadVitoEnv } from './env.ts';
 import { mailStatus, maybeAutoDraft, sendApproved, syncInbound } from './mail.ts';
-import { freeYachtsSearch, nausysStatus } from './nausys.ts';
+import { freeYachtsSearch, nausysStatus, searchFleet } from './nausys.ts';
 import { createMailPoller } from './poll.ts';
 import { listThreads } from './threads.ts';
 
@@ -31,16 +31,33 @@ export type VitoManageAction = (typeof vitoManageActions)[number];
 export function createVitoDesk() {
   loadVitoEnv();
 
-  async function sync() {
+  async function sync(options?: { refreshDrafts?: boolean }) {
     const messages = await syncInbound(40);
     const { added } = upsertInbound(messages);
-    const already = new Set(
-      listDrafts()
+    const stagedByThread = new Set(
+      listDrafts('staged')
         .filter((d) => d.source === 'auto-draft' && d.threadId)
-        .map((d) => d.threadId),
+        .map((d) => d.threadId as string),
     );
-    const drafts = maybeAutoDraft(messages.filter((m) => !already.has(m.id)));
-    return { ok: true, imported: added, autoDrafts: drafts.length, messages };
+    const sentOrRejected = new Set(
+      listDrafts()
+        .filter((d) => d.source === 'auto-draft' && d.threadId && d.status !== 'staged')
+        .map((d) => d.threadId as string),
+    );
+    // New inbound → stage; existing staged auto-drafts → refresh with fleet lookup on sync.
+    const targets = messages.filter((m) => {
+      if (sentOrRejected.has(m.id) && !stagedByThread.has(m.id)) return false;
+      if (!stagedByThread.has(m.id)) return true;
+      return options?.refreshDrafts !== false;
+    });
+    const drafts = await maybeAutoDraft(targets, { replaceStaged: true });
+    return {
+      ok: true,
+      imported: added,
+      autoDrafts: drafts.length,
+      refreshed: drafts.filter((d) => stagedByThread.has(d.threadId || '')).length,
+      messages,
+    };
   }
 
   const poller = createMailPoller(async () => {
@@ -107,7 +124,14 @@ export function createVitoDesk() {
       };
     }
     if (action === 'vito_nausys_free_yachts') {
-      const input = z.object({ start: z.string().min(1), end: z.string().min(1) }).parse(args);
+      const input = z
+        .object({
+          start: z.string().min(1),
+          end: z.string().min(1),
+          query: z.string().optional(),
+        })
+        .parse(args);
+      if (input.query) return searchFleet(input.query, input.start, input.end);
       return freeYachtsSearch(input.start, input.end);
     }
     throw new Error(`Unknown Vito action: ${action}`);
@@ -148,7 +172,7 @@ export function createVitoDesk() {
       const result = await sendApproved(draft, body.confirm);
       return { draft: markSent(draft.id, result.messageId), send: result };
     });
-    app.get<{ Querystring: { start?: string; end?: string } }>(
+    app.get<{ Querystring: { start?: string; end?: string; query?: string } }>(
       '/api/vito/nausys/free-yachts',
       async (request) => {
         const start = request.query.start;
@@ -158,6 +182,7 @@ export function createVitoDesk() {
           (error as Error & { statusCode?: number }).statusCode = 400;
           throw error;
         }
+        if (request.query.query) return searchFleet(request.query.query, start, end);
         return freeYachtsSearch(start, end);
       },
     );
