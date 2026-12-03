@@ -1,0 +1,20 @@
+{
+  "name": "vito-nod-desk",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Vito Nautika charter-ops adapters for Nod: IMAP drafts, Approve+Send, NauSYS read-only",
+  "scripts": {
+    "start": "node src/server.mjs",
+    "sync": "node src/cli.mjs sync",
+    "status": "node src/cli.mjs status",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "imapflow": "^1.0.184",
+    "nodemailer": "^6.10.1"
+  }
+}

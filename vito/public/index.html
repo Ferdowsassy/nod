@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Vito · Booking review</title>
+    <style>
+      :root {
+        --ink: #14212b;
+        --muted: #5b6b76;
+        --line: #d7e0e6;
+        --sea: #0b6e7a;
+        --sand: #f3f7f8;
+        --danger: #9b2c2c;
+        --ok: #1f7a4c;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font:
+          15px/1.45 'Iowan Old Style',
+          'Palatino Linotype',
+          Palatino,
+          serif;
+        color: var(--ink);
+        background:
+          radial-gradient(1200px 500px at 10% -10%, #d9eef1 0%, transparent 55%),
+          linear-gradient(180deg, #eef5f7, var(--sand));
+        min-height: 100vh;
+      }
+      header {
+        padding: 1.5rem 1.25rem 0.5rem;
+        max-width: 960px;
+        margin: 0 auto;
+      }
+      h1 {
+        margin: 0;
+        font-size: 1.75rem;
+        letter-spacing: -0.02em;
+      }
+      .sub {
+        color: var(--muted);
+        margin-top: 0.35rem;
+      }
+      main {
+        max-width: 960px;
+        margin: 0 auto;
+        padding: 1rem 1.25rem 3rem;
+        display: grid;
+        gap: 1rem;
+      }
+      section {
+        border-top: 1px solid var(--line);
+        padding-top: 1rem;
+      }
+      h2 {
+        margin: 0 0 0.75rem;
+        font-size: 1.1rem;
+      }
+      .row {
+        display: flex;
+        gap: 0.5rem;
+        flex-wrap: wrap;
+        margin-bottom: 0.75rem;
+      }
+      button,
+      .ghost {
+        font: inherit;
+        border: 1px solid var(--ink);
+        background: var(--ink);
+        color: white;
+        padding: 0.45rem 0.8rem;
+        cursor: pointer;
+      }
+      button.secondary {
+        background: transparent;
+        color: var(--ink);
+      }
+      button.danger {
+        background: transparent;
+        color: var(--danger);
+        border-color: var(--danger);
+      }
+      button.ok {
+        background: var(--sea);
+        border-color: var(--sea);
+      }
+      .card {
+        border: 1px solid var(--line);
+        background: rgba(255, 255, 255, 0.72);
+        padding: 0.9rem;
+        margin-bottom: 0.75rem;
+      }
+      .meta {
+        color: var(--muted);
+        font-size: 0.9rem;
+        margin-bottom: 0.4rem;
+      }
+      pre {
+        white-space: pre-wrap;
+        font:
+          13px/1.4 ui-monospace,
+          SFMono-Regular,
+          Menlo,
+          monospace;
+        margin: 0.5rem 0 0;
+      }
+      .pill {
+        display: inline-block;
+        border: 1px solid var(--line);
+        padding: 0.1rem 0.45rem;
+        color: var(--muted);
+        font-size: 0.8rem;
+      }
+      .ok-text {
+        color: var(--ok);
+      }
+      .err {
+        color: var(--danger);
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Vito Nautika · review desk</h1>
+      <p class="sub">
+        Staged drafts only. Send happens after explicit Approve+Send. NauSYS stays read-only.
+      </p>
+    </header>
+    <main>
+      <section>
+        <div class="row">
+          <button id="sync" class="ok">Sync inbound mail</button>
+          <button id="refresh" class="secondary">Refresh</button>
+          <span id="status" class="pill">loading…</span>
+        </div>
+        <div id="banner"></div>
+      </section>
+      <section>
+        <h2>Staged drafts</h2>
+        <div id="drafts"></div>
+      </section>
+      <section>
+        <h2>Recent inbound</h2>
+        <div id="inbound"></div>
+      </section>
+    </main>
+    <script>
+      const $ = (id) => document.getElementById(id);
+      async function api(path, opts) {
+        const res = await fetch(path, {
+          headers: { 'content-type': 'application/json' },
+          ...opts,
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || res.statusText);
+        return data;
+      }
+      function esc(s) {
+        return String(s || '')
+          .replaceAll('&', '&amp;')
+          .replaceAll('<', '&lt;')
+          .replaceAll('>', '&gt;');
+      }
+      async function refresh() {
+        const status = await api('/api/status');
+        $('status').textContent =
+          `mail:${status.mail.live ? 'live' : 'off'} · nausys:${status.nausys.live ? 'live' : 'mock'} · staged:${status.drafts.staged}`;
+        const { drafts } = await api('/api/drafts?status=staged');
+        $('drafts').innerHTML = drafts.length
+          ? drafts
+              .map(
+                (d) => `<article class="card" data-id="${esc(d.id)}">
+            <div class="meta">${esc(d.to)} · ${esc(d.subject)} · <span class="pill">${esc(d.source)}</span></div>
+            <pre>${esc(d.body)}</pre>
+            <div class="row" style="margin-top:0.75rem">
+              <button class="ok approve">Approve+Send</button>
+              <button class="danger reject">Reject</button>
+            </div>
+          </article>`,
+              )
+              .join('')
+          : '<p class="meta">No staged drafts.</p>';
+        const { messages } = await api('/api/inbound');
+        $('inbound').innerHTML = messages.length
+          ? messages
+              .slice(0, 12)
+              .map(
+                (m) => `<article class="card">
+            <div class="meta">${esc(m.from)} · ${esc(m.subject)} · ${esc(m.date || '')}</div>
+            <pre>${esc((m.body || '').slice(0, 500))}</pre>
+          </article>`,
+              )
+              .join('')
+          : '<p class="meta">No inbound yet. Sync when IMAP is configured.</p>';
+        for (const btn of document.querySelectorAll('.approve')) {
+          btn.onclick = async () => {
+            const id = btn.closest('[data-id]').dataset.id;
+            $('banner').innerHTML = '<p class="meta">Sending only after Approve+Send…</p>';
+            try {
+              const result = await api(`/api/drafts/${id}/approve-send`, {
+                method: 'POST',
+                body: JSON.stringify({ confirm: 'Approve+Send' }),
+              });
+              $('banner').innerHTML =
+                `<p class="ok-text">Sent ${esc(result.send.messageId)}${result.send.simulated ? ' (simulated)' : ''}.</p>`;
+              await refresh();
+            } catch (e) {
+              $('banner').innerHTML = `<p class="err">${esc(e.message)}</p>`;
+            }
+          };
+        }
+        for (const btn of document.querySelectorAll('.reject')) {
+          btn.onclick = async () => {
+            const id = btn.closest('[data-id]').dataset.id;
+            await api(`/api/drafts/${id}/reject`, { method: 'POST', body: '{}' });
+            await refresh();
+          };
+        }
+      }
+      $('refresh').onclick = () => refresh().catch((e) => ($('banner').textContent = e.message));
+      $('sync').onclick = async () => {
+        $('banner').textContent = 'Syncing…';
+        try {
+          const result = await api('/api/sync', { method: 'POST', body: '{}' });
+          $('banner').innerHTML =
+            `<p class="ok-text">Imported ${result.imported}, auto-drafts ${result.autoDrafts}.</p>`;
+          await refresh();
+        } catch (e) {
+          $('banner').innerHTML = `<p class="err">${esc(e.message)}</p>`;
+        }
+      };
+      refresh().catch((e) => ($('banner').textContent = e.message));
+    </script>
+  </body>
+</html>
