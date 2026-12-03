@@ -1,9 +1,9 @@
-import { flag } from './env.mjs';
+import { flag } from './env.ts';
 
 const HOST = 'ws.nausys.com';
 const BASE = '/CBMS-external/rest';
 const VERSION = 'v6';
-const ALLOWED = [
+const ALLOWED: Array<[string, RegExp]> = [
   ['catalogue', /^yachts\/\d+$/],
   ['catalogue', /^yacht\/\d+$/],
   ['catalogue', /^yachtModels$/],
@@ -24,12 +24,12 @@ export function nausysStatus() {
     live: enabled && configured,
     missing,
     host: HOST,
-    mode: 'read-only',
-    writes_blocked: true,
+    mode: 'read-only' as const,
+    writes_blocked: true as const,
   };
 }
 
-function allow(group, endpoint) {
+function allow(group: string, endpoint: string) {
   if (BLOCKED.test(`${group}/${endpoint}`)) {
     throw new Error(`Blocked NauSYS path: ${group}/${endpoint}`);
   }
@@ -39,7 +39,7 @@ function allow(group, endpoint) {
   throw new Error(`NauSYS path not allowlisted for read-only access: ${group}/${endpoint}`);
 }
 
-async function liveRead(group, endpoint, body) {
+async function liveRead(group: string, endpoint: string, body: unknown) {
   allow(group, endpoint);
   const status = nausysStatus();
   if (!status.live) {
@@ -57,7 +57,7 @@ async function liveRead(group, endpoint, body) {
   return response.json();
 }
 
-export async function freeYachtsMock({ start, end }) {
+export async function freeYachtsMock(start: string, end: string) {
   return {
     source: 'Simulated · Nausys fixture',
     live: false,
@@ -80,12 +80,13 @@ export async function freeYachtsMock({ start, end }) {
         currency: 'EUR',
       },
     ],
+    writes_blocked: true as const,
   };
 }
 
-export async function freeYachtsSearch({ start, end }) {
+export async function freeYachtsSearch(start: string, end: string) {
   const status = nausysStatus();
-  if (!status.live) return freeYachtsMock({ start, end });
+  if (!status.live) return freeYachtsMock(start, end);
   const companyId = Number(process.env.NAUSYS_COMPANY_ID);
   const payload = {
     credentials: {
@@ -97,7 +98,7 @@ export async function freeYachtsSearch({ start, end }) {
     periodTo: end,
   };
   try {
-    const data = await liveRead('yachtReservation', 'freeYachtsSearch', payload);
+    const data = (await liveRead('yachtReservation', 'freeYachtsSearch', payload)) as object;
     return {
       source: 'Nausys live',
       live: true,
@@ -105,13 +106,13 @@ export async function freeYachtsSearch({ start, end }) {
       start,
       end,
       rawKeys: Object.keys(data || {}),
-      writes_blocked: true,
+      writes_blocked: true as const,
     };
   } catch (error) {
-    const mock = await freeYachtsMock({ start, end });
+    const mock = await freeYachtsMock(start, end);
     return {
       ...mock,
-      live_error: error.message || String(error),
+      live_error: error instanceof Error ? error.message : String(error),
       note: 'Live NauSYS read failed; returned mock fixture. Writes remain blocked.',
     };
   }

@@ -1,44 +1,80 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { dataDir } from './env.mjs';
+import { vitoDataDir } from './env.ts';
+
+export type VitoDraft = {
+  id: string;
+  status: 'staged' | 'sent' | 'rejected';
+  to: string;
+  subject: string;
+  body: string;
+  threadId: string | null;
+  inReplyTo: string | null;
+  source: string;
+  createdAt: string;
+  updatedAt: string;
+  sentAt: string | null;
+  messageId: string | null;
+};
+
+export type VitoInbound = {
+  id: string;
+  uid?: number;
+  date: string | null;
+  subject: string;
+  from: string;
+  fromName: string;
+  to: string;
+  inReplyTo: string | null;
+  body: string;
+};
+
+type Store = { drafts: VitoDraft[]; inbound: VitoInbound[] };
 
 function storePath() {
-  const dir = dataDir();
+  const dir = vitoDataDir();
   mkdirSync(dir, { recursive: true });
   return join(dir, 'drafts.json');
 }
 
-function readStore() {
+function readStore(): Store {
   const path = storePath();
   if (!existsSync(path)) return { drafts: [], inbound: [] };
-  return JSON.parse(readFileSync(path, 'utf8'));
+  return JSON.parse(readFileSync(path, 'utf8')) as Store;
 }
 
-function writeStore(store) {
+function writeStore(store: Store) {
   writeFileSync(storePath(), JSON.stringify(store, null, 2));
 }
 
-export function listDrafts(status) {
+export function listDrafts(status?: string) {
   const { drafts } = readStore();
   return status ? drafts.filter((d) => d.status === status) : drafts;
 }
 
-export function getDraft(id) {
+export function getDraft(id: string) {
   return listDrafts().find((d) => d.id === id) || null;
 }
 
-export function stageDraft({ to, subject, body, threadId, inReplyTo, source }) {
+export function stageDraft(input: {
+  to: string;
+  subject: string;
+  body: string;
+  threadId?: string | null;
+  inReplyTo?: string | null;
+  source?: string;
+}) {
   const store = readStore();
-  const draft = {
+  const draft: VitoDraft = {
     id: randomUUID(),
     status: 'staged',
-    to: String(to || '').trim(),
-    subject: String(subject || '').trim(),
-    body: String(body || ''),
-    threadId: threadId || null,
-    inReplyTo: inReplyTo || null,
-    source: source || 'operator',
+    to: String(input.to || '').trim(),
+    subject: String(input.subject || '').trim(),
+    body: String(input.body || ''),
+    threadId: input.threadId || null,
+    inReplyTo: input.inReplyTo || null,
+    source: input.source || 'operator',
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
     sentAt: null,
@@ -51,7 +87,7 @@ export function stageDraft({ to, subject, body, threadId, inReplyTo, source }) {
   return draft;
 }
 
-export function rejectDraft(id) {
+export function rejectDraft(id: string) {
   const store = readStore();
   const draft = store.drafts.find((d) => d.id === id);
   if (!draft) throw new Error('Draft not found.');
@@ -62,7 +98,7 @@ export function rejectDraft(id) {
   return draft;
 }
 
-export function markSent(id, messageId) {
+export function markSent(id: string, messageId: string) {
   const store = readStore();
   const draft = store.drafts.find((d) => d.id === id);
   if (!draft) throw new Error('Draft not found.');
@@ -75,7 +111,7 @@ export function markSent(id, messageId) {
   return draft;
 }
 
-export function upsertInbound(messages) {
+export function upsertInbound(messages: VitoInbound[]) {
   const store = readStore();
   const byId = new Map(store.inbound.map((m) => [m.id, m]));
   let added = 0;
@@ -85,7 +121,7 @@ export function upsertInbound(messages) {
       added += 1;
       byId.set(message.id, message);
     } else {
-      byId.set(message.id, { ...byId.get(message.id), ...message });
+      byId.set(message.id, { ...byId.get(message.id)!, ...message });
     }
   }
   store.inbound = [...byId.values()].sort((a, b) =>

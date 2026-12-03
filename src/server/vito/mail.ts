@@ -1,6 +1,7 @@
 import { ImapFlow } from 'imapflow';
 import nodemailer from 'nodemailer';
-import { flag } from './env.mjs';
+import { flag } from './env.ts';
+import { stageDraft, type VitoDraft, type VitoInbound } from './drafts.ts';
 
 function mailLive() {
   const mode = (process.env.VITO_MAIL || '').trim().toLowerCase();
@@ -12,13 +13,18 @@ function requireMailConfig() {
   const password = process.env.VITO_MAIL_PASSWORD || '';
   const address = process.env.VITO_MAIL_ADDRESS || user;
   if (!mailLive()) {
-    return { live: false, user, address, reason: 'VITO_MAIL is not set to imap' };
+    return { live: false as const, user, address, reason: 'VITO_MAIL is not set to imap' };
   }
   if (!user || !password) {
-    return { live: false, user, address, reason: 'missing VITO_MAIL_USER or VITO_MAIL_PASSWORD' };
+    return {
+      live: false as const,
+      user,
+      address,
+      reason: 'missing VITO_MAIL_USER or VITO_MAIL_PASSWORD',
+    };
   }
   return {
-    live: true,
+    live: true as const,
     user,
     password,
     address,
@@ -29,9 +35,8 @@ function requireMailConfig() {
   };
 }
 
-function allowlisted(recipient) {
-  const raw = process.env.VITO_MAIL_ALLOWLIST || '';
-  const allowed = raw
+function allowlisted(recipient: string) {
+  const allowed = (process.env.VITO_MAIL_ALLOWLIST || '')
     .split(',')
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
@@ -52,26 +57,25 @@ export function mailStatus() {
     imapHost: cfg.imapHost || process.env.VITO_MAIL_IMAP_HOST || null,
     smtpHost: cfg.smtpHost || process.env.VITO_MAIL_SMTP_HOST || null,
     allowlistConfigured: Boolean((process.env.VITO_MAIL_ALLOWLIST || '').trim()),
-    reason: cfg.reason || null,
+    reason: 'reason' in cfg ? cfg.reason : null,
   };
 }
 
-async function withImap(fn) {
+async function withImap<T>(
+  fn: (client: ImapFlow, cfg: ReturnType<typeof requireMailConfig>) => Promise<T>,
+) {
   const cfg = requireMailConfig();
-  if (!cfg.live) throw new Error(cfg.reason || 'Mail is not live.');
+  if (!cfg.live) throw new Error(('reason' in cfg && cfg.reason) || 'Mail is not live.');
   const client = new ImapFlow({
-    host: cfg.imapHost,
-    port: cfg.imapPort,
+    host: cfg.imapHost!,
+    port: cfg.imapPort!,
     secure: cfg.imapPort === 993,
-    auth: { user: cfg.user, pass: cfg.password },
+    auth: { user: cfg.user, pass: cfg.password! },
     logger: false,
     tls: { rejectUnauthorized: true },
   });
   await client.connect();
   try {
-    if (cfg.imapPort !== 993) {
-      // Imapflow handles STARTTLS when secure=false on submission ports.
-    }
     return await fn(client, cfg);
   } finally {
     try {
@@ -82,8 +86,9 @@ async function withImap(fn) {
   }
 }
 
-function textFromSource(source) {
-  if (!source) return '';
+function textFromSource(source: { text?: string; html?: string } | Buffer | false | undefined) {
+  if (!source || typeof source === 'boolean') return '';
+  if (Buffer.isBuffer(source)) return source.toString('utf8').slice(0, 8000);
   if (typeof source.text === 'string' && source.text.trim()) return source.text;
   if (typeof source.html === 'string' && source.html.trim()) {
     return source.html
@@ -94,12 +99,13 @@ function textFromSource(source) {
   return '';
 }
 
-export async function syncInbound(limit = 40) {
+export async function syncInbound(limit = 40): Promise<VitoInbound[]> {
   return withImap(async (client) => {
     const lock = await client.getMailboxLock('INBOX');
     try {
-      const messages = [];
-      const exists = client.mailbox?.exists || 0;
+      const messages: VitoInbound[] = [];
+      const mailbox = client.mailbox as { exists?: number } | false | undefined;
+      const exists = mailbox && typeof mailbox === 'object' ? Number(mailbox.exists || 0) : 0;
       const start = Math.max(1, exists - limit + 1);
       for await (const msg of client.fetch(`${start}:*`, {
         envelope: true,
@@ -118,7 +124,7 @@ export async function syncInbound(limit = 40) {
           fromName: from?.name || '',
           to: to?.address || '',
           inReplyTo: (msg.envelope?.inReplyTo || '').replace(/^<|>$/g, '') || null,
-          body: textFromSource(msg.source),
+          body: textFromSource(msg.source as { text?: string; html?: string } | Buffer),
         });
       }
       return messages.reverse();
@@ -128,7 +134,7 @@ export async function syncInbound(limit = 40) {
   });
 }
 
-export async function sendApproved(draft, { confirm }) {
+export async function sendApproved(draft: VitoDraft, confirm: string) {
   if (confirm !== 'Approve+Send') {
     throw new Error('Send refused: confirm must be exactly "Approve+Send".');
   }
@@ -140,11 +146,10 @@ export async function sendApproved(draft, { confirm }) {
   }
   const cfg = requireMailConfig();
   if (!cfg.live) {
-    // Simulated send for dry runs without live mail.
     return {
       ok: true,
       simulated: true,
-      reason: cfg.reason || 'mail_disabled',
+      reason: ('reason' in cfg && cfg.reason) || 'mail_disabled',
       messageId: `simulated-${draft.id}`,
     };
   }
@@ -172,7 +177,7 @@ export async function sendApproved(draft, { confirm }) {
   };
 }
 
-export function maybeAutoDraft(inbound, stageDraft) {
+export function maybeAutoDraft(inbound: VitoInbound[]) {
   if (!flag('VITO_AUTO_DRAFT', true)) return [];
   const created = [];
   for (const message of inbound) {

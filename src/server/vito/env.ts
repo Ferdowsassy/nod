@@ -1,10 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { resolve } from 'node:path';
+import { dataRoot } from '../config.ts';
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-
-function loadEnvFile(path) {
+function loadEnvFile(path: string) {
   if (!existsSync(path)) return;
   for (const line of readFileSync(path, 'utf8').split(/\r?\n/)) {
     const trimmed = line.trim();
@@ -24,31 +22,20 @@ function loadEnvFile(path) {
 }
 
 export function loadVitoEnv() {
-  loadEnvFile(resolve(root, '.env.local'));
-  loadEnvFile(resolve(root, '.env'));
-  // Opt-in only: reuse ALAI desk env names/values without copying secrets into Nod.
+  loadEnvFile(resolve(process.cwd(), '.env.local'));
   if (
     ['1', 'true', 'yes', 'on'].includes((process.env.VITO_LOAD_ALAI_ENV || '').trim().toLowerCase())
   ) {
-    loadEnvFile(resolve(root, '../../ALAI/.env.local'));
+    loadEnvFile(resolve(process.cwd(), '../ALAI/.env.local'));
   }
 }
 
-export function flag(name, fallback = false) {
+export function flag(name: string, fallback = false) {
   const raw = (process.env[name] ?? '').trim().toLowerCase();
   if (!raw) return fallback;
   return ['1', 'true', 'yes', 'on', 'live', 'imap'].includes(raw);
 }
 
-export function dataDir() {
-  return resolve(root, process.env.VITO_DATA_DIR || './data');
+export function vitoDataDir() {
+  return resolve(dataRoot, 'vito');
 }
-
-export function deskListen() {
-  return {
-    host: process.env.VITO_DESK_HOST || '127.0.0.1',
-    port: Number(process.env.VITO_DESK_PORT || 8787),
-  };
-}
-
-export { root as vitoRoot };
