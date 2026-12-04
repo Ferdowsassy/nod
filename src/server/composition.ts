@@ -232,6 +232,7 @@ import {
 import type { VaultActivityReason } from '../shared/contracts.ts';
 import { createTriage, getPreferences } from './triage.ts';
 import { createTasks } from './tasks.ts';
+import { createVitoDesk } from './vito/desk.ts';
 import { createActivity, createActivityLine } from './activity.ts';
 import {
   checkedKeyStore,
@@ -296,10 +297,18 @@ export interface ApplicationAdapters {
 export function modelEnvironment(
   env: Record<string, string | undefined>,
 ): NonNullable<Parameters<typeof createModelService>[0]['bootstrap']> {
-  const provider = z.enum(modelProviders).parse(env.LLM_PROVIDER || 'openai');
-  const endpoint =
-    env.OPENAI_COMPATIBLE_BASE_URL && endpointAddress(env.OPENAI_COMPATIBLE_BASE_URL);
-  if (env.OPENAI_COMPATIBLE_BASE_URL && !endpoint)
+  const provider = z
+    .enum(modelProviders)
+    .parse(
+      env.LLM_PROVIDER ||
+        (env.OPENAI_COMPATIBLE_BASE_URL || env.OLLAMA_URL ? 'compatible' : 'openai'),
+    );
+  const compatibleUrl =
+    env.OPENAI_COMPATIBLE_BASE_URL ||
+    (env.OLLAMA_URL ? `${env.OLLAMA_URL.replace(/\/$/, '')}/v1` : undefined) ||
+    (provider === 'compatible' ? 'http://127.0.0.1:11434/v1' : undefined);
+  const endpoint = compatibleUrl && endpointAddress(compatibleUrl);
+  if (compatibleUrl && !endpoint)
     throw new Error(
       'OPENAI_COMPATIBLE_BASE_URL must be a plain http or https address, such as http://localhost:11434/v1.',
     );
@@ -310,7 +319,10 @@ export function modelEnvironment(
     );
   return {
     provider,
-    model: env.LLM_MODEL || undefined,
+    model:
+      env.LLM_MODEL ||
+      env.OLLAMA_MODEL ||
+      (provider === 'compatible' ? 'gemma4:latest' : undefined),
     credentials: {
       ...Object.fromEntries(
         apiKeyConnectionProviders.flatMap((id) => {
@@ -344,7 +356,7 @@ export function modelEnvironment(
         compatible: {
           type: 'endpoint',
           url: endpoint,
-          ...(env.OPENAI_COMPATIBLE_API_KEY && { key: env.OPENAI_COMPATIBLE_API_KEY }),
+          key: env.OPENAI_COMPATIBLE_API_KEY || 'ollama',
         },
       }),
       ...(bifrost && {
@@ -1227,6 +1239,7 @@ async function initializeApplication(
     watchState: async (connectionIds) => integrations.watchState(connectionIds),
   });
   await personal.initialize({ workers: options.workers });
+  const vitoDesk = createVitoDesk();
   const tasks = createTasks({
     pool,
     ownerId,
@@ -2839,6 +2852,8 @@ async function initializeApplication(
       speech,
       audioReplies: async () => (await speechPreferences.get()).speechReply,
       manage: async (turn, action, args, { admit, signal, ...provenance }) => {
+        if (vitoDesk.actions.includes(action as (typeof vitoDesk.actions)[number]))
+          return vitoDesk.manage(action, args as Record<string, unknown>);
         if (action === 'prepared_list')
           return untrustedBlock('prepared work', JSON.stringify(await proactivity.prepared(args)));
         if (action === 'prepared_update') {
@@ -3531,6 +3546,8 @@ async function initializeApplication(
   onboardingProfile.registerRoutes(app);
   tasks.registerRoutes(app);
   triage.registerRoutes(app);
+  vitoDesk.registerRoutes(app);
+  vitoDesk.start();
   let channelSettings: Awaited<ReturnType<typeof createChannelSettings>> | undefined;
   let lastChannelObservation: { consentVersion: number; signature: string } | undefined;
   if (options.channels !== false && (adapters.messaging || adapters.messagingSetup)) {
@@ -3750,6 +3767,7 @@ async function initializeApplication(
     stopConnectionInventory();
     const failures: unknown[] = [];
     for (const close of [
+      () => vitoDesk.stop(),
       () => adapters.integrationBrowser?.close(),
       () => adapters.localSpeech?.close(),
       () => channels?.close(),

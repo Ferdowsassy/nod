@@ -8,6 +8,8 @@ import { Channels } from './pages/channels';
 import { Payment } from './pages/payment';
 import { Scheduled } from './pages/tasks';
 import { PreparedWork } from './pages/prepared';
+import { Booking } from './pages/booking';
+import { vitoProduct } from '../shared/vito-product';
 import { useAppState } from './hooks/use-app-state';
 import { useChatUnread } from './hooks/use-chat-unread';
 import { useBrowserNotifications } from './hooks/use-browser-notifications';
@@ -188,6 +190,10 @@ function Workspace({
       '/api/apps',
       '/api/apps/catalog',
       '/api/memory',
+      '/api/vito/status',
+      '/api/vito/drafts?status=staged',
+      '/api/vito/drafts?status=sent',
+      '/api/vito/threads',
     ]);
   }, []);
   useEffect(() => {
@@ -284,6 +290,7 @@ function Workspace({
               <Apps key={session.user!.id} configuration={state?.configuration} onAsk={askInChat} />
             )}
             {path === '/channels' && <Channels />}
+            {path === vitoProduct.bookingPath && <Booking />}
             {path === '/tasks' && (
               <Scheduled onAsk={askInChat} activity={connected ? state?.activity : undefined} />
             )}
