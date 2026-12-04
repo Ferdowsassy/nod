@@ -3,6 +3,16 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { vitoDataDir } from './env.ts';
 
+export type VitoCrmOfferMeta = {
+  folder: string;
+  customerId: number;
+  boatId: string;
+  boatName: string;
+  lang: 'de' | 'en';
+  offerNumber: string;
+  html: string;
+};
+
 export type VitoDraft = {
   id: string;
   status: 'staged' | 'sent' | 'rejected';
@@ -12,6 +22,9 @@ export type VitoDraft = {
   threadId: string | null;
   inReplyTo: string | null;
   source: string;
+  /** Default mail reply; crm-offer sends via CRM send-offer after Approve+Send. */
+  kind?: 'mail' | 'crm-offer';
+  crmOffer?: VitoCrmOfferMeta | null;
   createdAt: string;
   updatedAt: string;
   sentAt: string | null;
@@ -64,8 +77,11 @@ export function stageDraft(input: {
   threadId?: string | null;
   inReplyTo?: string | null;
   source?: string;
+  kind?: 'mail' | 'crm-offer';
+  crmOffer?: VitoCrmOfferMeta | null;
 }) {
   const store = readStore();
+  const kind = input.kind || (input.crmOffer ? 'crm-offer' : 'mail');
   const draft: VitoDraft = {
     id: randomUUID(),
     status: 'staged',
@@ -75,6 +91,8 @@ export function stageDraft(input: {
     threadId: input.threadId || null,
     inReplyTo: input.inReplyTo || null,
     source: input.source || 'operator',
+    kind,
+    crmOffer: kind === 'crm-offer' ? input.crmOffer || null : null,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
     sentAt: null,
@@ -82,6 +100,9 @@ export function stageDraft(input: {
   };
   if (!draft.to) throw new Error('Draft needs a recipient.');
   if (!draft.subject) throw new Error('Draft needs a subject.');
+  if (draft.kind === 'crm-offer' && !draft.crmOffer?.html) {
+    throw new Error('CRM offer draft needs built HTML from CRM.');
+  }
   store.drafts.unshift(draft);
   writeStore(store);
   return draft;

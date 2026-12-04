@@ -196,9 +196,29 @@ export async function sendApproved(draft: VitoDraft, confirm: string) {
   if (!draft || draft.status !== 'staged') {
     throw new Error('Only staged drafts can be sent.');
   }
+  // CRM Offer path: send only through CRM send-offer after human Approve+Send (no Nod free-send).
+  if (draft.kind === 'crm-offer') {
+    const { crmStatus, sendCrmOffer } = await import('./crm.ts');
+    if (!draft.crmOffer?.html) {
+      throw new Error('CRM offer draft is missing built HTML.');
+    }
+    const crm = crmStatus();
+    if (crm.sendMode === 'live' && !allowlisted(draft.to)) {
+      throw new Error('Recipient is not on VITO_MAIL_ALLOWLIST (required for live CRM send).');
+    }
+    return sendCrmOffer({
+      folder: draft.crmOffer.folder,
+      customerId: draft.crmOffer.customerId,
+      receiverMail: draft.to,
+      subject: draft.subject,
+      html: draft.crmOffer.html,
+    });
+  }
+
   if (!allowlisted(draft.to)) {
     throw new Error('Recipient is not on VITO_MAIL_ALLOWLIST.');
   }
+
   const cfg = requireMailConfig();
   if (!cfg.live) {
     return {

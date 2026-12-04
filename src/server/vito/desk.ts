@@ -12,6 +12,7 @@ import {
 } from './drafts.ts';
 import { loadVitoEnv } from './env.ts';
 import { mailStatus, maybeAutoDraft, sendApproved, syncInbound } from './mail.ts';
+import { OFFER_NUMBER_PLACEHOLDER, buildCrmOffer, crmStatus, listCrmBoats } from './crm.ts';
 import { freeYachtsSearch, nausysStatus, searchFleet } from './nausys.ts';
 import { createMailPoller } from './poll.ts';
 import { listThreads } from './threads.ts';
@@ -23,6 +24,8 @@ export const vitoManageActions = [
   'vito_list_drafts',
   'vito_list_threads',
   'vito_stage_draft',
+  'vito_stage_crm_offer',
+  'vito_list_crm_boats',
   'vito_nausys_free_yachts',
 ] as const;
 
@@ -77,6 +80,7 @@ export function createVitoDesk() {
         },
         poll: poller.status(),
         nausys: nausysStatus(),
+        crm: crmStatus(),
         drafts: {
           staged: listDrafts('staged').length,
           sent: listDrafts('sent').length,
@@ -93,6 +97,7 @@ export function createVitoDesk() {
           'Never send email without human Approve+Send on Booking',
           'Never write to NauSYS',
           'No WordPress or Hostinger mutations',
+          'CRM offers: stage only; Approve+Send calls CRM send-offer (no free-send)',
         ],
       };
     }
@@ -121,6 +126,68 @@ export function createVitoDesk() {
       return {
         draft: stageDraft({ ...input, source: 'agent' }),
         note: 'Draft staged for Booking → Approve+Send. Chat cannot send.',
+      };
+    }
+    if (action === 'vito_list_crm_boats') {
+      return { boats: listCrmBoats(), offerNumberPlaceholder: OFFER_NUMBER_PLACEHOLDER };
+    }
+    if (action === 'vito_stage_crm_offer') {
+      const input = z
+        .object({
+          customerId: z.number().int().positive(),
+          customerEmail: z.string().email(),
+          customerName: z.string().min(1),
+          boatId: z.string().min(1),
+          lang: z.enum(['de', 'en']),
+          text: z.string().optional(),
+          threadId: z.string().optional(),
+          /** Ignored for NauSYS writes — stored as placeholder only. */
+          offerNumber: z.string().optional(),
+        })
+        .parse(args);
+      const boats = listCrmBoats();
+      const boat = boats.find((b) => b.id === input.boatId);
+      if (!boat) {
+        throw new Error(`Unknown CRM boat id: ${input.boatId}. Use vito_list_crm_boats.`);
+      }
+      const offerNumber =
+        (input.offerNumber || OFFER_NUMBER_PLACEHOLDER).trim() || OFFER_NUMBER_PLACEHOLDER;
+      const built = await buildCrmOffer({
+        customerId: input.customerId,
+        customerEmail: input.customerEmail,
+        customerName: input.customerName,
+        boatId: input.boatId,
+        lang: input.lang,
+        text: input.text,
+        offerNumber,
+      });
+      const draft = stageDraft({
+        to: input.customerEmail,
+        subject: built.subject,
+        body: [
+          `CRM Offer (${input.lang.toUpperCase()}) · ${boat.name}`,
+          `Offer number: ${offerNumber} (placeholder — from NauSYS later; no NauSYS write)`,
+          `Customer #${input.customerId}: ${input.customerName}`,
+          '',
+          'HTML offer built via CRM /build-offer.php. Approve+Send will call CRM /send-offer.php.',
+        ].join('\n'),
+        threadId: input.threadId,
+        source: 'crm-offer',
+        kind: 'crm-offer',
+        crmOffer: {
+          folder: 'boats',
+          customerId: input.customerId,
+          boatId: input.boatId,
+          boatName: boat.name,
+          lang: input.lang,
+          offerNumber,
+          html: built.html,
+        },
+      });
+      return {
+        draft,
+        built: { subject: built.subject, htmlBytes: built.html.length },
+        note: 'CRM offer staged for Booking → Approve+Send. Chat cannot send. Offer number is a placeholder (NauSYS later).',
       };
     }
     if (action === 'vito_nausys_free_yachts') {
@@ -157,6 +224,26 @@ export function createVitoDesk() {
         })
         .parse(request.body);
       return { draft: stageDraft(body) };
+    });
+    app.get('/api/vito/crm/boats', async () => ({
+      boats: listCrmBoats(),
+      offerNumberPlaceholder: OFFER_NUMBER_PLACEHOLDER,
+      crm: crmStatus(),
+    }));
+    app.post('/api/vito/crm/offers', async (request) => {
+      const body = z
+        .object({
+          customerId: z.number().int().positive(),
+          customerEmail: z.string().email(),
+          customerName: z.string().min(1),
+          boatId: z.string().min(1),
+          lang: z.enum(['de', 'en']),
+          text: z.string().optional(),
+          threadId: z.string().optional(),
+          offerNumber: z.string().optional(),
+        })
+        .parse(request.body);
+      return manage('vito_stage_crm_offer', body);
     });
     app.post<{ Params: { id: string } }>('/api/vito/drafts/:id/reject', async (request) => ({
       draft: rejectDraft(request.params.id),

@@ -43,7 +43,7 @@ Open the printed `http://localhost:4310/#access=…` once (token also in `.local
 ### Operator path
 
 1. **Chat** — natural language; agent stages drafts via `vito_stage_draft` (cannot free-send).
-2. **Booking** (sidebar → `/booking`) — contact threads (who / subject / last inbound / linked drafts), **Sync inbound mail**, review staged drafts, **Approve+Send** or Reject. Sent drafts stay visible. New inbound / Sync runs a **read-only fleet lookup** (live NauSYS free-yacht when `VITO_NAUSYS=live`, else WordPress export) and stages a concrete reply with yacht, dates, availability/price (or clear not-found) — not a vague “we are checking”. Sync also refreshes existing staged auto-drafts. Nothing sends until Approve+Send.
+2. **Booking** (sidebar → `/booking`) — contact threads (who / subject / last inbound / linked drafts), **Sync inbound mail**, review staged drafts, **Approve+Send** or Reject. Sent drafts stay visible. New inbound / Sync runs a **read-only fleet lookup** (live NauSYS free-yacht when `VITO_NAUSYS=live`, else WordPress export) and stages a concrete reply with yacht, dates, availability/price (or clear not-found) — not a vague “we are checking”. Sync also refreshes existing staged auto-drafts. **CRM Offer**: stage a DE/EN boat offer via CRM `:8085` (`vito_stage_crm_offer` / Booking form); offer number is a placeholder (`PENDING-NAUSYS` — from NauSYS later, never written). Approve+Send for those drafts calls CRM `send-offer` (default `VITO_CRM_SEND=simulate`). Nothing sends until Approve+Send.
 3. Multi-step web work uses Nod’s built-in browser tools.
 4. NauSYS free-yacht reads follow `VITO_NAUSYS` (mock unless live); writes stay blocked.
 
@@ -70,6 +70,7 @@ With `VITO_LOAD_ALAI_ENV=1` and ALAI’s `VITO_MAIL=imap` credentials, Booking s
 ## Hard rules
 
 - Never send without Booking **Approve+Send** (`confirm` must match exactly).
-- Never write to NauSYS.
+- Never write to NauSYS (CRM offer numbers stay placeholders).
 - No WordPress/Hostinger mutations.
 - Secrets only in env / `.env.local`.
+- CRM: `VITO_CRM_BASE_URL` / `VITO_CRM_USER` / `VITO_CRM_PASSWORD`; `VITO_CRM_SEND=live` only when you intend CRM mail.
