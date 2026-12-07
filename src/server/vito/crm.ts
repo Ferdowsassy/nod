@@ -42,6 +42,16 @@ function crmSendMode(): 'live' | 'simulate' {
   return raw === 'live' ? 'live' : 'simulate';
 }
 
+/** Local test recipient override for CRM offers (From stays bookingtest SMTP). */
+export function crmTestTo(): string | null {
+  const to = (process.env.VITO_CRM_TEST_TO || '').trim();
+  return to || null;
+}
+
+export function crmOfferRecipient(preferred: string): string {
+  return crmTestTo() || preferred;
+}
+
 export function crmStatus() {
   loadVitoEnv();
   const baseUrl = crmBaseUrl();
@@ -51,6 +61,7 @@ export function crmStatus() {
     baseUrl,
     configured,
     sendMode: crmSendMode(),
+    testTo: crmTestTo(),
     user: user || null,
     offerNumberPlaceholder: OFFER_NUMBER_PLACEHOLDER,
     note: 'CRM Offer-tab path: build-offer (wrapper + yacht + extras) then send-offer. Paste NauSYS option/booking # manually. No NauSYS writes.',
@@ -249,7 +260,7 @@ export async function sendCrmOffer(input: {
   }
   const jar = await crmLogin();
   const form = new URLSearchParams();
-  form.set('offer[receiver_mail]', input.receiverMail);
+  form.set('offer[receiver_mail]', crmOfferRecipient(input.receiverMail));
   form.set('offer[subject]', input.subject);
   form.set('offer[body]', input.html);
   const path = `/send-offer.php?folder=${encodeURIComponent(input.folder)}&customer_id=${input.customerId}`;

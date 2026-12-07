@@ -12,7 +12,13 @@ import {
 } from './drafts.ts';
 import { loadVitoEnv } from './env.ts';
 import { mailStatus, maybeAutoDraft, sendApproved, syncInbound } from './mail.ts';
-import { OFFER_NUMBER_PLACEHOLDER, buildCrmOffer, crmStatus, listCrmBoats } from './crm.ts';
+import {
+  OFFER_NUMBER_PLACEHOLDER,
+  buildCrmOffer,
+  crmOfferRecipient,
+  crmStatus,
+  listCrmBoats,
+} from './crm.ts';
 import { freeYachtsSearch, nausysStatus, searchFleet } from './nausys.ts';
 import { createMailPoller } from './poll.ts';
 import { listThreads } from './threads.ts';
@@ -163,7 +169,7 @@ export function createVitoDesk() {
         offerNumber,
       });
       const draft = stageDraft({
-        to: input.customerEmail,
+        to: crmOfferRecipient(input.customerEmail),
         subject: built.subject,
         body: [
           `CRM Offer (${input.lang.toUpperCase()}) · ${boat.name}`,
