@@ -49,6 +49,7 @@ type VitoDraft = {
     lang: string;
     offerNumber: string;
     customerId: number;
+    html?: string;
   } | null;
   sentAt?: string | null;
   createdAt?: string;
@@ -100,9 +101,12 @@ export function Booking() {
   const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
   const [offerLang, setOfferLang] = useState<'de' | 'en'>('en');
   const [offerBoatId, setOfferBoatId] = useState('');
+  const [offerNumber, setOfferNumber] = useState('PENDING-NAUSYS');
+  const [offerText, setOfferText] = useState('');
   const [offerCustomerId, setOfferCustomerId] = useState('1');
   const [offerCustomerName, setOfferCustomerName] = useState('Alex Rivera');
   const [offerCustomerEmail, setOfferCustomerEmail] = useState('alex.rivera@example.test');
+  const [previewDraftId, setPreviewDraftId] = useState<string | null>(null);
 
   useEffect(() => {
     const previous = document.title;
@@ -142,11 +146,14 @@ export function Booking() {
           customerName: offerCustomerName,
           boatId: offerBoatId,
           lang: offerLang,
+          offerNumber: offerNumber.trim() || undefined,
+          text: offerText.trim() || undefined,
           threadId: threadId || undefined,
         }),
       });
       setBannerKind('info');
       setBanner(result.note || `CRM offer staged (${result.draft.id.slice(0, 8)}).`);
+      setPreviewDraftId(result.draft.id);
       await refreshAll();
     } catch (error) {
       setBannerKind('error');
@@ -228,6 +235,12 @@ export function Booking() {
   useEffect(() => {
     if (!selectedThreadId && threadRows[0]) setSelectedThreadId(threadRows[0].id);
   }, [threadRows, selectedThreadId]);
+
+  useEffect(() => {
+    if (!selected) return;
+    if (selected.contact) setOfferCustomerEmail(selected.contact);
+    if (selected.contactName) setOfferCustomerName(selected.contactName);
+  }, [selected?.id]);
 
   const loadFailed = Boolean(status.error || drafts.error || sent.error || threads.error);
 
@@ -378,9 +391,13 @@ export function Booking() {
       <section className="booking-section" aria-label="CRM Offer">
         <h2>CRM Offer</h2>
         <p className="booking-empty">
-          Builds DE/EN yacht offer HTML via CRM :8085 and stages it. Offer number stays{' '}
-          <code>{boats.data?.offerNumberPlaceholder || 'PENDING-NAUSYS'}</code> (from NauSYS later —
-          no NauSYS write). Approve+Send uses CRM send-offer only.
+          Same path as CRM customer → Offer tab: builds the Vitonautika wrapper HTML (yacht snippet
+          + extras tables) via CRM <code>build-offer</code>, then Approve+Send calls{' '}
+          <code>send-offer</code>. Paste the NauSYS option/booking number after you create it
+          manually (default <code>{boats.data?.offerNumberPlaceholder || 'PENDING-NAUSYS'}</code>).
+          Nod never writes NauSYS. Send mode stays{' '}
+          <code>{status.data?.crm?.sendMode || 'simulate'}</code> unless you flip{' '}
+          <code>VITO_CRM_SEND=live</code>.
         </p>
         {boats.error ? (
           <p className="booking-empty booking-error">Boats failed to load. {boats.error}</p>
@@ -414,6 +431,15 @@ export function Booking() {
               </select>
             </label>
             <label>
+              NauSYS option / booking #
+              <input
+                value={offerNumber}
+                onChange={(event) => setOfferNumber(event.target.value)}
+                placeholder={boats.data.offerNumberPlaceholder || 'PENDING-NAUSYS'}
+                disabled={busy}
+              />
+            </label>
+            <label>
               Customer id
               <input
                 value={offerCustomerId}
@@ -434,6 +460,16 @@ export function Booking() {
               <input
                 value={offerCustomerEmail}
                 onChange={(event) => setOfferCustomerEmail(event.target.value)}
+                disabled={busy}
+              />
+            </label>
+            <label className="booking-offer-text">
+              Offer text (dates, price, extras notes)
+              <textarea
+                value={offerText}
+                onChange={(event) => setOfferText(event.target.value)}
+                rows={4}
+                placeholder="Leave blank to use CRM default DE/EN body text"
                 disabled={busy}
               />
             </label>
@@ -473,7 +509,31 @@ export function Booking() {
                   </span>
                 )}
               </div>
-              <pre>{draft.body}</pre>
+              {draft.kind === 'crm-offer' && draft.crmOffer?.html ? (
+                <div className="booking-offer-preview">
+                  <div className="booking-offer-preview-bar">
+                    <span>CRM HTML template preview</span>
+                    <Button
+                      variant="outline"
+                      onClick={() => setPreviewDraftId((id) => (id === draft.id ? null : draft.id))}
+                      disabled={busy}
+                    >
+                      {previewDraftId === draft.id ? 'Hide preview' : 'Show preview'}
+                    </Button>
+                  </div>
+                  <pre>{draft.body}</pre>
+                  {previewDraftId === draft.id && (
+                    <iframe
+                      title={`CRM offer ${draft.id}`}
+                      className="booking-offer-iframe"
+                      sandbox=""
+                      srcDoc={draft.crmOffer.html}
+                    />
+                  )}
+                </div>
+              ) : (
+                <pre>{draft.body}</pre>
+              )}
               <div className="booking-actions">
                 <Button onClick={() => void approve(draft.id)} disabled={busy}>
                   Approve+Send

@@ -95,9 +95,9 @@ export function createVitoDesk() {
         },
         hardRules: [
           'Never send email without human Approve+Send on Booking',
-          'Never write to NauSYS',
+          'Never write to NauSYS (paste option/booking # into CRM Offer form)',
           'No WordPress or Hostinger mutations',
-          'CRM offers: stage only; Approve+Send calls CRM send-offer (no free-send)',
+          'CRM offers: Offer-tab HTML via build-offer; Approve+Send → send-offer only',
         ],
       };
     }
@@ -141,7 +141,7 @@ export function createVitoDesk() {
           lang: z.enum(['de', 'en']),
           text: z.string().optional(),
           threadId: z.string().optional(),
-          /** Ignored for NauSYS writes — stored as placeholder only. */
+          /** NauSYS option/booking number created manually in NauSYS — never written by Nod. */
           offerNumber: z.string().optional(),
         })
         .parse(args);
@@ -152,6 +152,7 @@ export function createVitoDesk() {
       }
       const offerNumber =
         (input.offerNumber || OFFER_NUMBER_PLACEHOLDER).trim() || OFFER_NUMBER_PLACEHOLDER;
+      const pendingNumber = offerNumber === OFFER_NUMBER_PLACEHOLDER;
       const built = await buildCrmOffer({
         customerId: input.customerId,
         customerEmail: input.customerEmail,
@@ -166,10 +167,13 @@ export function createVitoDesk() {
         subject: built.subject,
         body: [
           `CRM Offer (${input.lang.toUpperCase()}) · ${boat.name}`,
-          `Offer number: ${offerNumber} (placeholder — from NauSYS later; no NauSYS write)`,
+          pendingNumber
+            ? `NauSYS number: ${offerNumber} (paste real option/booking # when ready — Nod never writes NauSYS)`
+            : `NauSYS option/booking #: ${offerNumber}`,
           `Customer #${input.customerId}: ${input.customerName}`,
           '',
-          'HTML offer built via CRM /build-offer.php. Approve+Send will call CRM /send-offer.php.',
+          'HTML = CRM Offer-tab wrapper (yacht snippet + extras) via /build-offer.php.',
+          'Approve+Send calls CRM /send-offer.php (not a Nod-invented email).',
         ].join('\n'),
         threadId: input.threadId,
         source: 'crm-offer',
@@ -187,7 +191,9 @@ export function createVitoDesk() {
       return {
         draft,
         built: { subject: built.subject, htmlBytes: built.html.length },
-        note: 'CRM offer staged for Booking → Approve+Send. Chat cannot send. Offer number is a placeholder (NauSYS later).',
+        note: pendingNumber
+          ? 'CRM Offer-tab HTML staged. Paste NauSYS option/booking # before Approve+Send when ready. Chat cannot send.'
+          : `CRM Offer-tab HTML staged with NauSYS #${offerNumber}. Booking → Approve+Send. Chat cannot send.`,
       };
     }
     if (action === 'vito_nausys_free_yachts') {

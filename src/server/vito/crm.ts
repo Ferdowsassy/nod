@@ -53,7 +53,7 @@ export function crmStatus() {
     sendMode: crmSendMode(),
     user: user || null,
     offerNumberPlaceholder: OFFER_NUMBER_PLACEHOLDER,
-    note: 'CRM offers stage via build-offer; Approve+Send calls send-offer (or simulates). No NauSYS writes.',
+    note: 'CRM Offer-tab path: build-offer (wrapper + yacht + extras) then send-offer. Paste NauSYS option/booking # manually. No NauSYS writes.',
   };
 }
 

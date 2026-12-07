@@ -94,12 +94,48 @@
 }
 
 .booking-offer-form input,
-.booking-offer-form select {
+.booking-offer-form select,
+.booking-offer-form textarea {
   min-width: 10rem;
   padding: 0.35rem 0.5rem;
   border: 1px solid var(--gray-25);
   background: var(--surface);
   color: inherit;
+}
+
+.booking-offer-form .booking-offer-text {
+  flex: 1 1 100%;
+  min-width: 100%;
+}
+
+.booking-offer-form textarea {
+  width: 100%;
+  min-height: 5.5rem;
+  resize: vertical;
+  font: inherit;
+}
+
+.booking-offer-preview {
+  margin-top: 0.5rem;
+}
+
+.booking-offer-preview-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.35rem;
+  color: var(--muted-foreground);
+  font-size: 0.85rem;
+}
+
+.booking-offer-iframe {
+  width: 100%;
+  min-height: 28rem;
+  margin-top: 0.5rem;
+  border: 1px solid var(--gray-25);
+  background: #fff;
 }
 
 .booking-card pre {
