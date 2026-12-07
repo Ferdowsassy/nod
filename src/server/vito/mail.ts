@@ -8,6 +8,7 @@ import {
   type VitoDraft,
   type VitoInbound,
 } from './drafts.ts';
+import { extractReadableEmailText } from './mime-text.ts';
 import { formatMoney, searchFleet, type FleetSearchResult, type FleetYacht } from './nausys.ts';
 import { readableBodyPreview } from './threads.ts';
 
@@ -94,41 +95,17 @@ async function withImap<T>(
   }
 }
 
-function decodeQuotedPrintable(value: string) {
-  return value
-    .replace(/=\r?\n/g, '')
-    .replace(/=([0-9A-F]{2})/gi, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)));
-}
-
-function extractTextFromRfc822(raw: string) {
-  const plain = raw.match(
-    /Content-Type:\s*text\/plain[^\n]*\n(?:[\w-]+:[^\n]*\n)*\r?\n([\s\S]*?)(?=\r?\n--|\r?\nContent-Type:|$)/i,
-  );
-  if (plain?.[1]) return decodeQuotedPrintable(plain[1]).trim();
-  const html = raw.match(
-    /Content-Type:\s*text\/html[^\n]*\n(?:[\w-]+:[^\n]*\n)*\r?\n([\s\S]*?)(?=\r?\n--|\r?\nContent-Type:|$)/i,
-  );
-  if (html?.[1]) {
-    return decodeQuotedPrintable(html[1])
-      .replace(/<[^>]+>/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-  }
-  return '';
-}
-
 function textFromSource(source: { text?: string; html?: string } | Buffer | false | undefined) {
   if (!source || typeof source === 'boolean') return '';
   if (Buffer.isBuffer(source)) {
     const raw = source.toString('utf8').slice(0, 120_000);
-    return extractTextFromRfc822(raw) || raw.slice(0, 8000);
+    return extractReadableEmailText(raw).slice(0, 8000) || raw.slice(0, 8000);
   }
-  if (typeof source.text === 'string' && source.text.trim()) return source.text;
+  if (typeof source.text === 'string' && source.text.trim()) {
+    return extractReadableEmailText(source.text).slice(0, 8000) || source.text.slice(0, 8000);
+  }
   if (typeof source.html === 'string' && source.html.trim()) {
-    return source.html
-      .replace(/<[^>]+>/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
+    return extractReadableEmailText(source.html).slice(0, 8000);
   }
   return '';
 }
@@ -138,14 +115,8 @@ function textFromBodyParts(parts: Map<string, Buffer> | undefined) {
   for (const key of ['TEXT', '1.1', '1', '0']) {
     const buf = parts.get(key);
     if (!buf) continue;
-    const raw = buf.toString('utf8');
-    const extracted = extractTextFromRfc822(raw);
-    if (extracted) return extracted;
-    const cleaned = decodeQuotedPrintable(raw)
-      .replace(/<[^>]+>/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-    if (cleaned && !/^Return-Path:|^Received:/m.test(cleaned)) return cleaned.slice(0, 8000);
+    const extracted = extractReadableEmailText(buf.toString('utf8'));
+    if (extracted && !/^Return-Path:|^Received:/m.test(extracted)) return extracted.slice(0, 8000);
   }
   return '';
 }

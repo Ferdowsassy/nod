@@ -1,4 +1,5 @@
 import { listDrafts, listInbound, type VitoDraft, type VitoInbound } from './drafts.ts';
+import { readableEmailPreview } from './mime-text.ts';
 
 export type VitoThread = {
   id: string;
@@ -31,46 +32,9 @@ function threadKey(contact: string, subject: string) {
   return `${contact.trim().toLowerCase()}::${normSubject(subject)}`;
 }
 
-function decodeQuotedPrintable(value: string) {
-  return value
-    .replace(/=\r?\n/g, '')
-    .replace(/=([0-9A-F]{2})/gi, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)));
-}
-
-/** Prefer readable message text when stored inbound still includes raw MIME headers. */
+/** Prefer readable message text when stored inbound still includes raw MIME / Base64. */
 export function readableBodyPreview(raw: string, max = 280) {
-  let text = String(raw || '');
-  if (/^Return-Path:|^Received:|^From:/m.test(text)) {
-    const plainMatch = text.match(
-      /Content-Type:\s*text\/plain[^\n]*\n(?:[\w-]+:[^\n]*\n)*\r?\n([\s\S]*?)(?=\r?\n--|\r?\nContent-Type:|$)/i,
-    );
-    if (plainMatch?.[1]) {
-      text = plainMatch[1];
-    } else {
-      const lines = text.split(/\r?\n/);
-      let i = 0;
-      while (i < lines.length) {
-        const line = lines[i];
-        if (line === '') {
-          i += 1;
-          break;
-        }
-        if (/^[\w-]+:/.test(line) || line.startsWith(' ') || line.startsWith('\t')) {
-          i += 1;
-          continue;
-        }
-        break;
-      }
-      text = lines.slice(i).join('\n');
-    }
-    text = decodeQuotedPrintable(text)
-      .replace(/<[^>]+>/g, ' ')
-      .replace(/--_?[A-Za-z0-9._=-]+/g, ' ')
-      .replace(/Content-(?:Type|Transfer-Encoding):[^\n]*/gi, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-  }
-  return text.replace(/\s+/g, ' ').trim().slice(0, max);
+  return readableEmailPreview(raw, max);
 }
 
 export function listThreads(): VitoThread[] {
