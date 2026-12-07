@@ -1,5 +1,6 @@
 {
   "/": "Chat",
+  "/booking": "Booking",
   "/tasks": "Scheduled",
   "/apps": "Apps",
   "/channels": "Channels",
