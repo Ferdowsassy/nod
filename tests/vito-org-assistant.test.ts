@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { systemPrompt, coreSkills } from '../src/runtime/prompt.ts';
+import { systemPrompt, coreSkills, firstInstruction } from '../src/runtime/prompt.ts';
 import { nodActions } from '../src/runtime/tools.ts';
 import {
   loadKnowledgeDocs,
@@ -9,6 +9,7 @@ import {
   vitoOrgSystemContext,
 } from '../src/shared/vito/knowledge/index.ts';
 import {
+  buildDeskPulseBrief,
   runVitoTool,
   vitoManageActions,
   vitoToolCatalogue,
@@ -109,4 +110,34 @@ test('system prompt carries Vito org context and core skill', () => {
   assert.match(prompt, /never free-send/i);
   assert.match(prompt, /do not start a research task for internal desk pulse/i);
   assert.match(vitoOrgSystemContext(), /organisation assistant/);
+});
+
+test('chat request data includes injected vitoDeskPulse from orgBrief', () => {
+  const pulse = buildDeskPulseBrief();
+  const instruction = firstInstruction(
+    {
+      threadId: '00000000-0000-0000-0000-000000000001',
+      turnId: '00000000-0000-0000-0000-000000000002',
+      sessionId: '00000000-0000-0000-0000-000000000001',
+      prompt: 'whats new with vitonautika?',
+      history: [],
+      attachments: [],
+      workspacePath: '/tmp',
+      signal: AbortSignal.abort(),
+      orgBrief: pulse,
+      emit() {},
+      async reply() {},
+      delta() {},
+      async readAttachment() {
+        return new Uint8Array();
+      },
+      async requestCredential() {
+        throw new Error('unused');
+      },
+    } as unknown as Parameters<typeof firstInstruction>[0],
+    false,
+    new Set(),
+  );
+  assert.match(instruction, /vitoDeskPulse/);
+  assert.match(instruction, /Vito Nautika desk pulse|stagedDrafts|newInbound/i);
 });

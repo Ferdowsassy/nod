@@ -2797,6 +2797,15 @@ async function executeTurn(turn: any, dependencies: ThreadDependencies) {
         logFailure('schedule_cache_policy_failed', error, { threadId, turnId });
       }
     if (routeError) throw routeError;
+    let orgBrief: unknown;
+    if (!turn.background && !taskContext) {
+      try {
+        const { buildDeskPulseBrief } = await import('./vito/tool-registry.ts');
+        orgBrief = buildDeskPulseBrief();
+      } catch (error) {
+        logFailure('vito_desk_pulse_failed', error, { threadId, turnId });
+      }
+    }
     const result = await dependencies.runTurn({
       threadId,
       turnId,
@@ -2808,6 +2817,7 @@ async function executeTurn(turn: any, dependencies: ThreadDependencies) {
       ...(routed ? { model: routed.selection } : {}),
       channel: String(turn.channel).split(':')[0],
       ...loaded.context,
+      ...(orgBrief ? { orgBrief } : {}),
       speech,
       ...(proactivity ? { proactivity } : {}),
       taskContext,

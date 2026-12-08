@@ -48,6 +48,10 @@ export type VitoToolDefinition = {
   handle: (args: Record<string, unknown>, context: VitoToolContext) => Promise<unknown> | unknown;
 };
 
+export function buildDeskPulseBrief() {
+  return whatsNewSummary();
+}
+
 function whatsNewSummary() {
   const inbound = listInbound(40);
   const staged = listDrafts('staged');

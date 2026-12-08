@@ -165,6 +165,8 @@ export interface RuntimeContext {
   };
   memory?: string;
   memoryBrief?: MemoryBrief;
+  /** Live Vito desk pulse / org brief for employee chat (server-injected). */
+  orgBrief?: unknown;
   learnedSkills?: Array<{ name: string; description: string }>;
   checkIn?: { budgetUsd: number; spentUsd: number; planUsd?: number };
   spendingLimitReached?: { monthlyUsd: number };
