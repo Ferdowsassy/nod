@@ -1,9 +1,41 @@
 /** Decode inbound MIME/RFC822 bodies into readable plain text for desk drafts. */
 
 function decodeQuotedPrintable(value: string) {
-  return value
-    .replace(/=\r?\n/g, '')
-    .replace(/=([0-9A-F]{2})/gi, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)));
+  return (
+    value
+      .replace(/=\r?\n/g, '')
+      // Soft breaks that were collapsed to "= " before decode (newline → space).
+      .replace(/=\s*\n/g, '')
+      .replace(/=([0-9A-F]{2})/gi, (_, hex: string) =>
+        String.fromCharCode(Number.parseInt(hex, 16)),
+      )
+  );
+}
+
+function normalizeReadableText(value: string, collapseNewlines = false) {
+  // Always undo soft breaks before any whitespace collapse so "=\\n" never becomes "= ".
+  const cleaned = decodeQuotedPrintable(value)
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    // Drop MIME residue lines that sometimes leak into body dumps.
+    .replace(/--_?[A-Za-z0-9._=-]+/g, ' ')
+    .replace(/Content-(?:Type|Transfer-Encoding):[^\n]*/gi, ' ');
+
+  if (collapseNewlines) {
+    return cleaned.replace(/\s+/g, ' ').trim();
+  }
+
+  return cleaned
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n[ \t]+/g, '\n')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/** Display cleanup for already-mangled quotes where soft breaks became "= ". */
+function stripCollapsedSoftBreakCrumbs(value: string) {
+  return value.replace(/=\s+(?=\S)/g, '');
 }
 
 function normalizeCharset(charset: string | undefined) {
@@ -173,7 +205,7 @@ export function extractReadableEmailText(raw: string) {
     const { type, charset, boundary } = contentTypeInfo(headers.get('content-type'));
     if (type.startsWith('multipart/') && boundary) {
       const extracted = extractFromParts(splitMultipart(body, boundary));
-      if (extracted) return extracted;
+      if (extracted) return normalizeReadableText(extracted);
     } else if (
       type === 'text/plain' ||
       type === 'text/html' ||
@@ -185,7 +217,7 @@ export function extractReadableEmailText(raw: string) {
         charset,
       );
       const readable = type === 'text/html' ? stripHtml(decoded) : decoded.trim();
-      if (readable) return readable;
+      if (readable) return normalizeReadableText(readable);
     } else {
       // Nested part headers without a top-level Content-Type (common in bodyParts dumps).
       const plainMatch = text.match(
@@ -202,7 +234,7 @@ export function extractReadableEmailText(raw: string) {
           partHeaders.get('content-transfer-encoding'),
           contentTypeInfo(partHeaders.get('content-type')).charset,
         ).trim();
-        if (decoded) return decoded;
+        if (decoded) return normalizeReadableText(decoded);
       }
       const htmlMatch = text.match(
         /Content-Type:\s*text\/html[^\n]*\n(?:[\w-]+:[^\n]*\n|\s[^\n]*\n)*\r?\n([\s\S]*?)(?=\r?\n--[\w"'+=_.-]+|\r?\nContent-Type:|$)/i,
@@ -220,7 +252,7 @@ export function extractReadableEmailText(raw: string) {
             contentTypeInfo(partHeaders.get('content-type')).charset,
           ),
         );
-        if (decoded) return decoded;
+        if (decoded) return normalizeReadableText(decoded);
       }
     }
   }
@@ -228,19 +260,31 @@ export function extractReadableEmailText(raw: string) {
   if (looksLikeBase64Payload(text)) {
     try {
       const decoded = Buffer.from(text.replace(/\s+/g, ''), 'base64').toString('utf8').trim();
-      if (decoded) return /<html|<body|<div|<p[\s>]/i.test(decoded) ? stripHtml(decoded) : decoded;
+      if (decoded) {
+        const readable = /<html|<body|<div|<p[\s>]/i.test(decoded) ? stripHtml(decoded) : decoded;
+        return normalizeReadableText(readable);
+      }
     } catch {
       // Keep original text when Base64 decoding fails.
     }
   }
 
-  return text
-    .replace(/--_?[A-Za-z0-9._=-]+/g, ' ')
-    .replace(/Content-(?:Type|Transfer-Encoding):[^\n]*/gi, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+  // Even unlabeled bodies may still carry QP soft breaks from SMTP/IMAP dumps.
+  return normalizeReadableText(text);
+}
+
+/**
+ * Customer-wrote quote for staged drafts: decode MIME/QP, keep line breaks,
+ * strip "=" soft-break crumbs, and cap length without mashing the reply into one line.
+ */
+export function formatCustomerWroteText(raw: string, max = 1200) {
+  const readable = stripCollapsedSoftBreakCrumbs(
+    normalizeReadableText(extractReadableEmailText(raw)),
+  ).trim();
+  if (readable.length <= max) return readable;
+  return `${readable.slice(0, max).trimEnd()}…`;
 }
 
 export function readableEmailPreview(raw: string, max = 280) {
-  return extractReadableEmailText(raw).replace(/\s+/g, ' ').trim().slice(0, max);
+  return normalizeReadableText(extractReadableEmailText(raw), true).slice(0, max);
 }

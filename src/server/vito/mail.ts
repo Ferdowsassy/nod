@@ -8,9 +8,13 @@ import {
   type VitoDraft,
   type VitoInbound,
 } from './drafts.ts';
-import { extractReadableEmailText } from './mime-text.ts';
+import { extractReadableEmailText, formatCustomerWroteText } from './mime-text.ts';
 import { formatMoney, searchFleet, type FleetSearchResult, type FleetYacht } from './nausys.ts';
-import { readableBodyPreview } from './threads.ts';
+import {
+  draftCustomerReplyWithModel,
+  fallbackCustomerReply,
+  type DraftFacts,
+} from './reply-guidance.ts';
 
 function mailLive() {
   const mode = (process.env.VITO_MAIL || '').trim().toLowerCase();
@@ -260,7 +264,70 @@ function addDaysIso(iso: string, days: number) {
   return `${date.getUTCFullYear()}-${pad2(date.getUTCMonth() + 1)}-${pad2(date.getUTCDate())}`;
 }
 
+function expandYear(year: number) {
+  if (year >= 100) return year;
+  return year >= 70 ? 1900 + year : 2000 + year;
+}
+
+function isoFromParts(day: number, month: number, year: number): string | null {
+  const fullYear = expandYear(year);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  return `${fullYear}-${pad2(month)}-${pad2(day)}`;
+}
+
+/** Customer reply above quoted history (for skipper/crew intent). */
+export function customerReplyPortion(text: string) {
+  const raw = String(text || '').replace(/\r\n/g, '\n');
+  const cut = raw.search(
+    /\n(?:On .+? wrote:|Am .+? geschrieben:|From:\s|Sent:\s|-----Original Message-----|________________________________|Von:\s)/i,
+  );
+  return (cut >= 0 ? raw.slice(0, cut) : raw).trim();
+}
+
+function parseEuroDateRange(text: string): { start: string; end: string } | null {
+  // 11.09.2027 - 18.09.2027  |  11.09.2027–18.09.2027  |  11.09. to 18.09.2027
+  const full = text.match(
+    /\b(\d{1,2})\.(\d{1,2})\.(\d{2,4})\s*(?:[-–]|to|bis)\s*(\d{1,2})\.(\d{1,2})\.(\d{2,4})\b/i,
+  );
+  if (full) {
+    const start = isoFromParts(Number(full[1]), Number(full[2]), Number(full[3]));
+    const end = isoFromParts(Number(full[4]), Number(full[5]), Number(full[6]));
+    if (start && end) return { start, end };
+  }
+  // 11.-18.09.27  |  05.-12.06.2026  |  11.-18.09.2027
+  const compact = text.match(/\b(\d{1,2})\.-(\d{1,2})\.(\d{1,2})\.(\d{2,4})\b/);
+  if (compact) {
+    const start = isoFromParts(Number(compact[1]), Number(compact[3]), Number(compact[4]));
+    const end = isoFromParts(Number(compact[2]), Number(compact[3]), Number(compact[4]));
+    if (start && end) return { start, end };
+  }
+  // From 11.09. to 18.09.2027 (year only on end).
+  const partial = text.match(
+    /\b(?:from|vom)?\s*(\d{1,2})\.(\d{1,2})\.?\s*(?:[-–]|to|bis)\s*(\d{1,2})\.(\d{1,2})\.(\d{2,4})\b/i,
+  );
+  if (partial) {
+    const year = Number(partial[5]);
+    const start = isoFromParts(Number(partial[1]), Number(partial[2]), year);
+    const end = isoFromParts(Number(partial[3]), Number(partial[4]), year);
+    if (start && end) return { start, end };
+  }
+  return null;
+}
+
 function parseIsoDate(text: string): string | null {
+  const euro = parseEuroDateRange(text);
+  if (euro) return euro.start;
+
+  // 5 to 12 June 2027 — before single-day named matches so "12 June" is not taken as start.
+  const fromToNamed = text.match(
+    /\b(?:from\s+)?(\d{1,2})\s+(?:to|bis|-|–)\s+(\d{1,2})\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{4})\b/i,
+  );
+  if (fromToNamed) {
+    const month = MONTHS[fromToNamed[3].toLowerCase()];
+    const day = Number(fromToNamed[1]);
+    const year = Number(fromToNamed[4]);
+    if (month && day >= 1 && day <= 31) return `${year}-${pad2(month)}-${pad2(day)}`;
+  }
   const named = text.match(
     /\b(\d{1,2})\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{4})\b/i,
   );
@@ -279,20 +346,27 @@ function parseIsoDate(text: string): string | null {
     const year = Number(namedRange[4]);
     if (month && day >= 1 && day <= 31) return `${year}-${pad2(month)}-${pad2(day)}`;
   }
-  const dotted = text.match(/\b(\d{1,2})[./](\d{1,2})[./](\d{4})\b/);
+  const dotted = text.match(/\b(\d{1,2})[./](\d{1,2})[./](\d{2,4})\b/);
   if (dotted) {
-    const day = Number(dotted[1]);
-    const month = Number(dotted[2]);
-    const year = Number(dotted[3]);
-    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
-      return `${year}-${pad2(month)}-${pad2(day)}`;
-    }
+    return isoFromParts(Number(dotted[1]), Number(dotted[2]), Number(dotted[3]));
   }
   const iso = text.match(/\b(\d{4})-(\d{2})-(\d{2})\b/);
   return iso ? iso[0] : null;
 }
 
 function parseEndDate(text: string, start: string | null): string | null {
+  const euro = parseEuroDateRange(text);
+  if (euro) return euro.end;
+
+  const fromToNamed = text.match(
+    /\b(?:from\s+)?(\d{1,2})\s+(?:to|bis|-|–)\s+(\d{1,2})\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{4})\b/i,
+  );
+  if (fromToNamed) {
+    const month = MONTHS[fromToNamed[3].toLowerCase()];
+    const endDay = Number(fromToNamed[2]);
+    const year = Number(fromToNamed[4]);
+    if (month && endDay >= 1 && endDay <= 31) return `${year}-${pad2(month)}-${pad2(endDay)}`;
+  }
   const range = text.match(
     /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{1,2})\s*[-–]\s*(\d{1,2}),?\s+(\d{4})\b/i,
   );
@@ -306,36 +380,68 @@ function parseEndDate(text: string, start: string | null): string | null {
   return null;
 }
 
-export function extractCharterHints(text: string) {
+function detectExtras(text: string) {
+  const reply = customerReplyPortion(text);
+  const source = reply || text;
+  const skipperDenied = /\bskipper\s*requested\s*:\s*(nein|no|false|0)\b/i.test(source);
+  const skipper =
+    !skipperDenied &&
+    /\b(with\s+skipper|incl(?:uding|\.)?\s+skipper|need(?:s)?\s+a?\s*skipper|skipper\s+requested\s*:\s*(ja|yes|true|1)|skipper!!!?|want(?:s)?\s+a?\s*skipper)\b/i.test(
+      source,
+    );
+  const hostess = /\bhostess\b/i.test(source);
+  const crew = /\b(?:crew|skipper|hostess)\b/i.test(source) && (skipper || hostess);
+  return { skipper, hostess, crew: crew || skipper || hostess };
+}
+
+function extractYachtName(text: string) {
+  // Prefer explicit charter/book phrasing over bare subject yacht names.
   const known =
     text.match(
-      /\b(Helen Rose|Yolo|Lagoon\s*\d+|Bavaria\s*[A-Z0-9]+|Bali\s*\d+|Sun Odyssey\s*[\d.]+)\b/i,
+      /\b(?:book|reserv(?:e|ing)?|charter(?:ing)?)\s+([A-Za-z][A-Za-z0-9 .'-]{1,40}?)\b(?:\s+from|\s+for|\s+for\s+one|\s*$)/i,
     ) ||
     text.match(
-      /\b(?:book|reserv(?:e|ing)?|charter)\s+([A-Za-z][A-Za-z0-9 .'-]{1,40}?)\b(?:\s+from|\s+for|\s*$)/i,
+      /\b(?:Charter Offer|offer for|Buchungsanfrage|Booking Request)\s*:?\s*([A-Za-z][A-Za-z0-9 .'-]{1,40}?)\s*(?:\(|$|-|–)/i,
+    ) ||
+    text.match(/\bYacht:\s*([^\n<]+)/i) ||
+    text.match(
+      /\b(Helen Rose|Yolo|Follow the Sun|Contessa di Mare|Isla Bonita|Panda(?:\s*II)?|Manta Maris|Aruna di Mare|Atlantic|Lagoon\s*\d+|Bavaria\s*[A-Z0-9]+|Bali\s*\d+|Oceanis\s*[\d.]+|Sun Odyssey\s*[\d.]+)\b/i,
     ) ||
     text.match(/\b([A-Z][A-Za-z0-9 .'-]{2,40})\s*\(([^)]*\d{4}[^)]*)\)/);
-  const yacht = known
-    ? (known[1] || '')
-        .replace(/\s+/g, ' ')
-        .replace(/[.,;:!?]+$/, '')
-        .trim()
-    : '';
+  if (!known) return '';
+  return (known[1] || '')
+    .replace(/\s+/g, ' ')
+    .replace(/\s*[–-]\s*Lagoon.*$/i, '')
+    .replace(/[.,;:!?]+$/, '')
+    .trim();
+}
+
+export function extractCharterHints(text: string) {
+  const yacht = extractYachtName(text);
   const start = parseIsoDate(text);
   const end = parseEndDate(text, start);
-  const guests = text.match(/\b(\d{1,2})\s*(?:guests?|pax|people|persons?)\b/i);
+  const guests = text.match(
+    /\b(\d{1,2})(?:\s*[-–]\s*\d{1,2})?\s*(?:guests?|pax|people|persons?|Personen)\b/i,
+  );
+  const extras = detectExtras(text);
   const periodLabel =
     start && end
       ? `${start} → ${end}`
       : text.match(
           /\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2}(?:\s*[-–]\s*\d{1,2})?,?\s*\d{4}\b/i,
-        )?.[0] || '';
+        )?.[0] ||
+        text.match(/\b\d{1,2}\.-\d{1,2}\.\d{1,2}\.\d{2,4}\b/)?.[0] ||
+        text.match(/\b\d{1,2}\.\d{1,2}\.\d{2,4}\s*[-–]\s*\d{1,2}\.\d{1,2}\.\d{2,4}\b/)?.[0] ||
+        '';
   return {
     yacht,
     start,
     end,
     period: periodLabel,
     guests: guests ? guests[1] : '',
+    skipper: extras.skipper,
+    hostess: extras.hostess,
+    crew: extras.crew,
   };
 }
 
@@ -418,15 +524,14 @@ function lookupSummaryLines(
       `We found ${yacht.name} in the fleet (${result.source}) but need an exact charter week to quote live availability and price.`,
     );
   }
-  lines.push(
-    'Nothing is reserved or optioned until you confirm and we Approve+Send a booking reply from Booking.',
-  );
   return lines;
 }
 
 export async function composeCharterAutoDraft(message: VitoInbound) {
-  const readable = readableBodyPreview(message.body || '', 1200);
-  const hints = extractCharterHints(`${message.subject}\n${readable}`);
+  // Deterministic facts: decode quote, inherit yacht/dates from subject+body, live NauSYS lookup.
+  const quote = formatCustomerWroteText(message.body || '', 1200);
+  const parseText = `${message.subject}\n${extractReadableEmailText(message.body || '')}`;
+  const hints = extractCharterHints(parseText);
   const greetingName = (message.fromName || '').split(/\s+/)[0] || '';
   const subject = message.subject.toLowerCase().startsWith('re:')
     ? message.subject
@@ -442,35 +547,46 @@ export async function composeCharterAutoDraft(message: VitoInbound) {
   const findings = result
     ? lookupSummaryLines(result, yacht, hints)
     : [
-        'We have your charter enquiry. Please send the yacht name and preferred dates so we can check live availability.',
+        'Yacht name and preferred charter dates are still unclear from the message; live availability was not checked yet.',
       ];
 
-  const lines = [
-    `Hello${greetingName ? ` ${greetingName}` : ''},`,
-    '',
-    'Thank you for writing to Vito Nautika.',
-    ...findings,
-    hints.guests ? `Noted party size: ${hints.guests}.` : '',
-    '',
-    'Next step: reply with any changes (crew/skipper, berth needs, another week). Once you confirm, we will prepare the official offer path.',
-    '',
-    'Best regards,',
-    'Vito Nautika booking desk',
+  const facts: DraftFacts = {
+    customerName: greetingName,
+    subject,
+    customerText: quote || customerReplyPortion(parseText) || '(empty body)',
+    yacht: yacht?.name || hints.yacht || '',
+    start: hints.start || '',
+    end: hints.end || '',
+    guests: hints.guests || '',
+    skipper: Boolean(hints.skipper),
+    hostess: Boolean(hints.hostess),
+    findings,
+    liveSource: result?.source || '',
+    live: Boolean(result?.live),
+  };
+
+  // Model writes the customer-facing reply from facts + few-shot guidance; fallback stays factual only.
+  const customerFacing = (await draftCustomerReplyWithModel(facts)) || fallbackCustomerReply(facts);
+
+  const operator = result
+    ? `source=${result.source}; live=${result.live}; yacht=${yacht?.name || 'not found'}; period=${hints.start || '?'}→${hints.end || '?'}; skipper=${hints.skipper ? 'yes' : 'no'}; checked=${result.checked}${result.note ? `; note=${result.note}` : ''}${result.live_error ? `; live_error=${result.live_error}` : ''}`
+    : 'no lookup run (missing yacht/dates)';
+
+  const body = [
+    customerFacing.trim(),
     '',
     '---',
     'Customer wrote:',
-    readable || '(empty body)',
+    quote || '(empty body)',
     '',
     '---',
     'Desk lookup (operator):',
-    result
-      ? `source=${result.source}; live=${result.live}; yacht=${yacht?.name || 'not found'}; period=${hints.start || '?'}→${hints.end || '?'}; checked=${result.checked}${result.note ? `; note=${result.note}` : ''}${result.live_error ? `; live_error=${result.live_error}` : ''}`
-      : 'no lookup run (missing yacht/dates)',
-  ].filter((line, index, all) => !(line === '' && all[index - 1] === ''));
+    operator,
+  ].join('\n');
 
   return {
     subject,
-    body: lines.join('\n'),
+    body,
     hints,
     result,
     yacht,

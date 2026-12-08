@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { extractReadableEmailText, readableEmailPreview } from '../src/server/vito/mime-text.ts';
+import {
+  extractReadableEmailText,
+  formatCustomerWroteText,
+  readableEmailPreview,
+} from '../src/server/vito/mime-text.ts';
 import { readableBodyPreview } from '../src/server/vito/threads.ts';
 
 function outlookMultipartBase64(plain: string, html = `<html><body><p>${plain}</p></body></html>`) {
@@ -74,4 +78,26 @@ test('leaves already-plain inbound text unchanged', () => {
   const plain = 'Hello I wanted to book yolo from 13 April 2027 please advise me';
   assert.equal(extractReadableEmailText(plain), plain);
   assert.equal(readableBodyPreview(plain, 280), plain);
+});
+
+test('quoted-printable soft breaks keep newlines and drop = crumbs after collapse', () => {
+  const qp = [
+    'MIME-Version: 1.0',
+    'Content-Type: text/plain; charset=utf-8',
+    'Content-Transfer-Encoding: quoted-printable',
+    '',
+    'I would like this yacht with skipper\r\n\r\nFrom: Desk =\r\n<booking@example.com>\r\nHelen Rose',
+  ].join('\r\n');
+  const readable = extractReadableEmailText(qp);
+  assert.match(readable, /I would like this yacht with skipper/);
+  assert.match(readable, /From: Desk\s*<booking@example.com>/);
+  assert.match(readable, /\n/);
+  assert.doesNotMatch(readable, /Desk\s*=\s*</);
+
+  const mangled =
+    'I would like this yacht with skipper From: Desk = <booking@example.com> Offer: = Helen Rose 28.= 134Z';
+  const formatted = formatCustomerWroteText(mangled, 500);
+  assert.doesNotMatch(formatted, /=\s*</);
+  assert.doesNotMatch(formatted, /Offer:\s*=\s*Helen/);
+  assert.doesNotMatch(formatted, /28\.=/);
 });
