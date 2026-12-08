@@ -18,7 +18,11 @@ import {
 } from './crm.ts';
 
 export { OFFER_NUMBER_PLACEHOLDER };
-import { loadKnowledgeDocs, readKnowledge, searchKnowledge } from './knowledge/index.ts';
+import {
+  loadKnowledgeDocs,
+  readKnowledge,
+  searchKnowledge,
+} from '../../shared/vito/knowledge/index.ts';
 import { mailStatus, maybeAutoDraft, sendApproved, syncInbound } from './mail.ts';
 import { freeYachtsSearch, nausysStatus, searchFleet } from './nausys.ts';
 import { listThreads } from './threads.ts';

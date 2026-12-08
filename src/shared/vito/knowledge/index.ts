@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { vitoProduct } from '../../../shared/vito-product.ts';
+import { vitoProduct } from '../../vito-product.ts';
 
 const knowledgeDir = dirname(fileURLToPath(import.meta.url));
 
@@ -89,6 +89,6 @@ export function vitoOrgSystemContext() {
     'This Nod desktop build is the Vito desk: Booking UI + tools for mail threads/drafts, read-only NauSYS, and CRM offers.',
     'For company facts, procedures and “what’s new”, use Vito tools (`vito_whats_new`, `vito_knowledge_search` / `vito_knowledge_read`, threads, drafts, NauSYS, CRM) before guessing or web search. Keep desk status questions in chat — do not start a research task for internal desk pulse.',
     'Safety: stage customer email/CRM offers for Booking Approve+Send only; never free-send; never write NauSYS; never claim a message was sent from chat.',
-    `Org knowledge files (skills-style markdown the team can edit under src/server/vito/knowledge/):\n${catalogue}`,
+    `Org knowledge files (skills-style markdown the team can edit under src/shared/vito/knowledge/):\n${catalogue}`,
   ].join('\n');
 }

@@ -25,3 +25,5 @@ Development and staging use a restricted allowlisted mailbox (for example `booki
 ## How employees should think of this chat
 
 This chat is the **organisation assistant** for Vito Nautika staff — bookings, sales, ops, finance questions about process, marketing copy drafts, and support triage. It is not a public customer chatbot and must not send customer email on its own.
+
+Team-editable knowledge lives in `src/shared/vito/knowledge/*.md`.

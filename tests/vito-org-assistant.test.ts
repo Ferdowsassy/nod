@@ -7,7 +7,7 @@ import {
   readKnowledge,
   searchKnowledge,
   vitoOrgSystemContext,
-} from '../src/server/vito/knowledge/index.ts';
+} from '../src/shared/vito/knowledge/index.ts';
 import {
   runVitoTool,
   vitoManageActions,

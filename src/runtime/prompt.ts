@@ -13,7 +13,7 @@ import {
 } from '../shared/conversation-style.ts';
 import { mcpToolNames } from './tools.ts';
 import { userFormat } from './time-context.ts';
-import { vitoOrgSystemContext } from '../server/vito/knowledge/index.ts';
+import { vitoOrgSystemContext } from '../shared/vito/knowledge/index.ts';
 
 export const coreSkills = [
   'connected-apps',
