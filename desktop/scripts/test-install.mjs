@@ -6,6 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { assetHash, findRuntimeAssets, runtimeRelease } from '../runtime/assets.mjs';
+import { localNetworkExtendInfo } from './local-network-privacy.mjs';
 import { copyAgentDesktop, run } from './release-tools.mjs';
 import { verifyApplicationRuntime } from './engine-source.mjs';
 
@@ -171,6 +172,7 @@ async function build(source = '/Applications/Nod.app/Contents/Resources/engine')
       CFBundleDisplayName: name,
       LSMinimumSystemVersion: release.minimumSystemVersion || '14.0',
       NSMicrophoneUsageDescription: 'Nod uses your microphone when you record a voice message.',
+      ...localNetworkExtendInfo(),
     },
   });
   const built = join(paths[0], `${name}.app`);

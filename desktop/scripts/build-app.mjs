@@ -20,6 +20,7 @@ import { runtimeInputs } from './runtime-inputs.mjs';
 import { copyPostgres } from './postgres-binaries.mjs';
 import { buildDesktopUI } from './build-ui.mjs';
 import { checkRelease } from '../../.github/scripts/prepare-desktop-release.mjs';
+import { localNetworkExtendInfo } from './local-network-privacy.mjs';
 import {
   assess,
   desktopBuildOptions,
@@ -195,6 +196,7 @@ const paths = await packager({
     LSMinimumSystemVersion: minimumSystemVersion,
     ElectronSquirrelPreventDowngrades: true,
     NSMicrophoneUsageDescription: 'Nod uses your microphone when you record a voice message.',
+    ...localNetworkExtendInfo(),
   },
 });
 const application = join(paths[0], `${configuration.productName}.app`);

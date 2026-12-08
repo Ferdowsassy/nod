@@ -8,8 +8,8 @@
   "main": "main/main.mjs",
   "description": "Nod, the open source personal agent from n8n",
   "scripts": {
-    "postinstall": "node scripts/patch-osx-sign.mjs",
-    "start": "node scripts/postgres-binaries.mjs && electron .",
+    "postinstall": "node scripts/patch-osx-sign.mjs && node scripts/prepare-electron-local-network.mjs",
+    "start": "node scripts/postgres-binaries.mjs && node scripts/prepare-electron-local-network.mjs && electron .",
     "build": "node scripts/build-app.mjs",
     "test": "node --test test/*.test.mjs"
   },
