@@ -92,8 +92,8 @@ import { createCardInteractions } from './card-interactions.ts';
 
 const queue = 'thread-drain';
 const cardInteractions = createCardInteractions(pool, ownerId);
-// Local / slow compatible models (e.g. qwen over Ollama) need a longer lease so
-// multi-step tool turns are not swept as "work stopped before it finished".
+// Local / slow compatible models (e.g. Qwen over Ollama) need a longer lease so
+// Multi-step tool turns are not swept as "Work stopped before it finished".
 const turnLeaseMs = 180_000;
 const turnHeartbeatMs = 30_000;
 const turnMaxWallClockMs = 30 * 60_000;
