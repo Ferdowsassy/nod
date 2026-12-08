@@ -61,6 +61,7 @@ export function registerLocalAccess(
             ?.slice(cookie.length + 1);
   const pages = new Set([
     '/',
+    '/booking',
     '/tasks',
     '/memory',
     '/usage',

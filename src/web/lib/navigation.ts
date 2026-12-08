@@ -1,12 +1,22 @@
-import { Blocks, CalendarClock, Gauge, MessageCircle, Send, Vault } from '../components/icons';
+import {
+  Blocks,
+  CalendarClock,
+  Envelope,
+  Gauge,
+  MessageCircle,
+  Send,
+  Vault,
+} from '../components/icons';
+import { vitoProduct } from '../../shared/vito-product';
 
 export const sidebarItems = [
   { path: '/', label: 'Chat', key: '1', icon: MessageCircle },
-  { path: '/tasks', label: 'Scheduled', key: '2', icon: CalendarClock },
-  { path: '/apps', label: 'Apps', key: '3', icon: Blocks },
-  { path: '/channels', label: 'Channels', key: '4', icon: Send },
-  { path: '/usage', label: 'Usage', key: '5', icon: Gauge },
-  { path: '/vault', label: 'Vault', key: '6', icon: Vault },
+  { path: vitoProduct.bookingPath, label: vitoProduct.bookingLabel, key: '2', icon: Envelope },
+  { path: '/tasks', label: 'Scheduled', key: '3', icon: CalendarClock },
+  { path: '/apps', label: 'Apps', key: '4', icon: Blocks },
+  { path: '/channels', label: 'Channels', key: '5', icon: Send },
+  { path: '/usage', label: 'Usage', key: '6', icon: Gauge },
+  { path: '/vault', label: 'Vault', key: '7', icon: Vault },
 ] as const;
 
 type NavigationGuard = (path: string, proceed: () => void) => boolean;

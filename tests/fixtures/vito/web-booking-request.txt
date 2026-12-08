@@ -1,0 +1,11 @@
+From: Customer customer@example.com
+Yacht: Atlantic – Lagoon 400
+NauSYS ID: 53691401
+Booking period: 11.09.2027 - 18.09.2027
+Requested price: 2.435,-- €
+
+Skipper requested:
+Nein
+
+Additional information:
+Hello Vito Nautika team, would a booking on returning-customer terms be possible? Thanks!

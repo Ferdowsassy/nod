@@ -15,3 +15,8 @@ dist/
 coverage/
 .astro/
 /postgres/
+
+# Vito desk adapters
+/vito/data/
+/vito/node_modules/
+!vito/.env.example
